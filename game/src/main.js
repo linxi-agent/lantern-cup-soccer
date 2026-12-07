@@ -1,0 +1,97 @@
+// Lantern Cup boot: canvas setup, fixed-step loop, pause and mute wiring, shot/test modes.
+
+import { VIEW_WIDTH, VIEW_HEIGHT } from './config.js';
+import { createInputState } from './input.js';
+import { createMatch, updateMatch, updateTitle, formatMatchClock } from './match.js';
+import { drawMatch } from './render.js';
+import { parseShotParams, applyShotScene, runSelfTest } from './shots.js';
+import { startAudioOnGesture, toggleMute, playClickSound } from './audio.js';
+
+const canvas = document.getElementById('game');
+const statusLine = document.getElementById('status');
+const ctx = canvas.getContext('2d');
+
+window.addEventListener('error', (event) => {
+  statusLine.textContent = `ERROR ${event.message}`;
+});
+
+function fitCanvasToWindow() {
+  const scale = Math.min(window.innerWidth / VIEW_WIDTH, window.innerHeight / VIEW_HEIGHT);
+  canvas.style.width = `${Math.floor(VIEW_WIDTH * scale)}px`;
+  canvas.style.height = `${Math.floor(VIEW_HEIGHT * scale)}px`;
+  canvas.style.left = '50%';
+  canvas.style.top = '50%';
+  canvas.style.transform = 'translate(-50%, -50%)';
+}
+window.addEventListener('resize', fitCanvasToWindow);
+fitCanvasToWindow();
+
+const params = parseShotParams(window.location.search);
+const input = createInputState(canvas);
+const match = createMatch({ difficultyIndex: 1, lengthIndex: 1, seed: params.seed, demoMode: params.test === 'sim' });
+
+if (params.test === 'sim') {
+  const result = runSelfTest(match);
+  drawMatch(ctx, match);
+  statusLine.textContent = result.passed
+    ? `TEST PASS seed=${params.seed} score=LAN ${result.score[0]}-${result.score[1]} HAR shots=${result.shots[0]}-${result.shots[1]} passes=${result.passes[0]}-${result.passes[1]} tackles=${result.tackles[0]}-${result.tackles[1]} steps=${result.steps}`
+    : `TEST FAIL seed=${params.seed} state=${match.state} steps=${result.steps}`;
+} else if (params.shot) {
+  applyShotScene(match, params.shot);
+  drawMatch(ctx, match);
+  statusLine.textContent = `SHOT READY ${params.shot}`;
+} else {
+  statusLine.textContent = 'Lantern Cup title screen';
+  let lastTime = performance.now();
+  let accumulator = 0;
+  let audioStarted = false;
+  const STEP = 1 / 60;
+
+  function frame(now) {
+    requestAnimationFrame(frame);
+    let frameSeconds = (now - lastTime) / 1000;
+    lastTime = now;
+    if (frameSeconds > 0.25) frameSeconds = 0.25;
+    accumulator += frameSeconds;
+
+    if (input.state.gestureSeen && !audioStarted) {
+      startAudioOnGesture();
+      audioStarted = true;
+    }
+
+    let steps = 0;
+    while (accumulator >= STEP && steps < 4) {
+      input.refreshInput(STEP);
+      if (input.wasPressed('mute')) toggleMute();
+      if (match.state === 'title') {
+        updateTitle(match, input);
+      } else if (match.paused) {
+        if (input.wasPressed('pause')) {
+          match.paused = false;
+          playClickSound();
+        } else if (input.wasPressed('restart')) {
+          match.paused = false;
+          match.state = 'fulltime';
+          updateMatch(match, input, STEP);
+        }
+      } else {
+        if (input.wasPressed('pause') && match.state !== 'fulltime') {
+          match.paused = true;
+          playClickSound();
+        } else {
+          updateMatch(match, input, STEP);
+        }
+      }
+      input.clearPressedEdges();
+      accumulator -= STEP;
+      steps += 1;
+    }
+    if (steps === 4) accumulator = 0;
+
+    drawMatch(ctx, match);
+    statusLine.textContent = match.state === 'title'
+      ? 'Lantern Cup title screen'
+      : `Lantern Cup LAN ${match.score[0]}-${match.score[1]} HAR ${formatMatchClock(match.clock)} ${match.state}`;
+  }
+  requestAnimationFrame(frame);
+}
