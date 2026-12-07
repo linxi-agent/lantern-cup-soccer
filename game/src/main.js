@@ -1,4 +1,17 @@
 // Lantern Cup boot: canvas setup, fixed-step loop, pause and mute wiring, shot/test modes.
+//
+// SYSTEMS MAP — every system below is visible in the screenshots and lives in one file:
+//   Pressing AI (nearest presser + cover defender on the passing lane) .... game/src/ai.js
+//   Through-ball choice and the on-screen passing-lane preview ............ game/src/ai.js + game/src/match.js
+//   Stamina model (sprint / tackle / press drain, tired players slow down) . game/src/players.js
+//   Goalkeeper logic (angle tracking, reaction dives, hold or parry) ....... game/src/match.js + game/src/ai.js
+//   Set pieces (throw-ins, corners, goal kicks, free kicks) ................ game/src/match.js
+//   Two halves with swapped ends and partial stamina recovery .............. game/src/match.js
+//   Charged shots that rise, volleys, post rebounds, net bulge ............. game/src/ball.js + game/src/match.js
+//   Ball flight trail and shot trajectory preview .......................... game/src/ball.js + game/src/render.js
+//   Live commentary ticker and possession bar .............................. game/src/match.js + game/src/render.js
+//   Full-time sheet: shots, possession, pass accuracy, saves, star player .. game/src/render.js
+//   Deterministic screenshot staging and the AI-vs-AI self-test ............ game/src/shots.js
 
 import { VIEW_WIDTH, VIEW_HEIGHT } from './config.js';
 import { createInputState } from './input.js';

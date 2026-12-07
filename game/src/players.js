@@ -28,7 +28,7 @@ export function createTeamPlayers(teamId, attackDirection) {
       stamina: 100, runPhase: slot * 0.7, speedNow: 0,
       tackleTimer: 0, tackleCooldown: 0, stumbleTimer: 0,
       diveTimer: 0, diveX: 0, diveY: 0,
-      celebrateTimer: 0, decisionTimer: 0, kickCooldown: 0,
+      celebrateTimer: 0, decisionTimer: 0, kickCooldown: 0, goals: 0,
       targetX: home.x, targetY: home.y, sprinting: false,
     };
   });

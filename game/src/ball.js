@@ -11,8 +11,24 @@ export function createBall() {
     x: 640, y: 384, vx: 0, vy: 0, z: 0, vz: 0,
     owner: null, lastTouchTeam: 0, receiver: null, passFromTeam: -1,
     isShot: false, shotTeam: -1, spin: 0, netPulse: 0, netSide: 0,
-    looseTimer: 0,
+    looseTimer: 0, trail: [],
   };
+}
+
+function recordTrailPoint(ball) {
+  const speed = Math.sqrt(ball.vx * ball.vx + ball.vy * ball.vy);
+  if (speed < 170) {
+    if (ball.trail.length > 0) ball.trail.shift();
+    return;
+  }
+  const last = ball.trail[ball.trail.length - 1];
+  if (last) {
+    const dx = ball.x - last.x;
+    const dy = ball.y - last.y;
+    if (dx * dx + dy * dy < 49) return;
+  }
+  ball.trail.push({ x: ball.x, y: ball.y, z: ball.z });
+  if (ball.trail.length > 16) ball.trail.shift();
 }
 
 export function placeBallAt(ball, x, y) {
@@ -25,12 +41,14 @@ export function placeBallAt(ball, x, y) {
   ball.owner = null;
   ball.receiver = null;
   ball.isShot = false;
+  ball.trail = [];
 }
 
 export function giveBallToPlayer(ball, player) {
   ball.owner = player;
   ball.receiver = null;
   ball.isShot = false;
+  ball.trail = [];
   ball.lastTouchTeam = player.team;
   ball.vx = 0;
   ball.vy = 0;
@@ -50,6 +68,7 @@ export function kickBallToward(ball, fromPlayer, targetX, targetY, speed, lift) 
   ball.lastTouchTeam = fromPlayer.team;
   ball.looseTimer = 0;
   ball.spin = direction.x * 2;
+  ball.trail = [{ x: ball.x, y: ball.y, z: ball.z }];
   fromPlayer.kickCooldown = 0.35;
   return direction;
 }
@@ -68,6 +87,7 @@ export function dribbleBallWithOwner(ball, dt) {
   ball.z = 0;
   ball.vz = 0;
   ball.spin += dt * owner.speedNow * 0.02;
+  if (ball.trail.length > 0) ball.trail.shift();
 }
 
 export function stepLooseBall(ball, dt, events) {
@@ -101,6 +121,7 @@ export function stepLooseBall(ball, dt, events) {
     ball.vy *= 1 - 0.12 * dt;
   }
   ball.spin += dt * Math.sqrt(ball.vx * ball.vx + ball.vy * ball.vy) * 0.02;
+  recordTrailPoint(ball);
   bounceBallOffPosts(ball, events);
 }
 

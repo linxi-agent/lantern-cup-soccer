@@ -38,7 +38,7 @@ export function formatMatchClock(totalSeconds) {
 }
 
 function freshStats() {
-  return { shots: 0, onTarget: 0, possession: 0, passes: 0, tackles: 0 };
+  return { shots: 0, onTarget: 0, possession: 0, passes: 0, passAttempts: 0, tackles: 0, saves: 0 };
 }
 
 export function createMatch(settings) {
@@ -75,6 +75,8 @@ export function createMatch(settings) {
     goalScorer: null,
     kickoffTeam: 0,
     teamPress: false,
+    commentary: 'Welcome to the Lantern Cup — a floodlit 7-a-side night.',
+    passLane: null,
     paused: false,
     lastPossessionTeam: -1,
     prevMouseLeft: false,
@@ -91,6 +93,29 @@ export function setBanner(match, text, sub, seconds) {
   match.banner.text = text;
   match.banner.sub = sub || '';
   match.banner.timer = seconds;
+}
+
+export function setCommentary(match, text) {
+  match.commentary = text;
+}
+
+export function updatePassLanePreview(match) {
+  const ball = match.ball;
+  const owner = ball.owner;
+  if (match.demoMode || !owner || owner.team !== match.playerTeam || owner !== match.controlled) {
+    match.passLane = null;
+    return;
+  }
+  const choice = choosePassReceiver(match, owner, { x: owner.facingX, y: owner.facingY }, true);
+  if (!choice) {
+    match.passLane = null;
+    return;
+  }
+  match.passLane = {
+    x1: ball.x, y1: ball.y,
+    x2: choice.targetX, y2: choice.targetY,
+    receiverName: choice.receiver.name,
+  };
 }
 
 export function spawnGrassPuff(match, x, y, count = 5) {
@@ -145,7 +170,9 @@ export function setupKickoff(match, kickoffTeam, bannerText) {
   match.stateTimer = 1.15;
   match.charge.active = false;
   match.charge.power = 0;
+  match.passLane = null;
   setBanner(match, bannerText, `${TEAMS[kickoffTeam].name} to kick off`, 1.15);
+  setCommentary(match, `Kick-off — ${TEAMS[kickoffTeam].name} get us under way under the lights.`);
 }
 
 export function startMatchFromTitle(match) {
@@ -154,7 +181,10 @@ export function startMatchFromTitle(match) {
   match.half = 1;
   match.clock = 0;
   match.attackDir = [1, -1];
-  for (const player of match.players) player.stamina = 100;
+  for (const player of match.players) {
+    player.stamina = 100;
+    player.goals = 0;
+  }
   setupKickoff(match, 0, 'KICK OFF');
 }
 
@@ -226,6 +256,8 @@ function executePass(match, passer, choice, throughBall) {
   match.ball.passFromTeam = passer.team;
   match.ball.passer = passer;
   match.ball.isShot = false;
+  match.stats[passer.team].passAttempts += 1;
+  if (throughBall) setCommentary(match, `${passer.name} threads it through for ${choice.receiver.name}!`);
   playKickSound(0.35);
   spawnGrassPuff(match, match.ball.x, match.ball.y, 3);
 }
@@ -241,6 +273,7 @@ function executeShoot(match, shooter, targetX, targetY, charge) {
   match.ball.scorer = shooter;
   match.ball.receiver = null;
   match.stats[shooter.team].shots += 1;
+  setCommentary(match, `${shooter.name} lets fly for ${TEAMS[shooter.team].name}!`);
   const keeper = match.players.find((player) => player.team !== shooter.team && player.role === 'GK');
   if (keeper) keeper.reactionTimer = 0;
   playKickSound(0.55 + charge * 0.45);
@@ -312,6 +345,7 @@ function resolveTackleContact(match, tackler) {
   ball.lastTouchTeam = tackler.team;
   carrier.stumbleTimer = 0.35;
   match.stats[tackler.team].tackles += 1;
+  setCommentary(match, `${tackler.name} wins it back for ${TEAMS[tackler.team].name}!`);
   playTackleSound();
   spawnGrassPuff(match, ball.x, ball.y, 7);
   return true;
@@ -337,6 +371,9 @@ function setupSetpiece(match, kind, team, x, y) {
   match.charge.active = false;
   const labels = { throwin: 'THROW-IN', corner: 'CORNER', goalkick: 'GOAL KICK', freekick: 'FOUL — FREE KICK' };
   setBanner(match, labels[kind], TEAMS[team].name, 1.15);
+  match.passLane = null;
+  const spoken = { throwin: 'Throw-in', corner: 'Corner', goalkick: 'Goal kick', freekick: 'Free kick after the foul' };
+  setCommentary(match, `${spoken[kind]} to ${TEAMS[team].name}.`);
 }
 
 function executeSetpiece(match) {
@@ -376,6 +413,7 @@ function executeSetpiece(match) {
     ball.passFromTeam = piece.team;
     ball.passer = taker;
     ball.isShot = false;
+    match.stats[piece.team].passAttempts += 1;
     playKickSound(0.6);
     match.state = 'play';
     return;
@@ -387,6 +425,7 @@ function executeSetpiece(match) {
   ball.passFromTeam = piece.team;
   ball.passer = taker;
   ball.isShot = false;
+  match.stats[piece.team].passAttempts += 1;
   playKickSound(0.7);
   match.state = 'play';
 }
@@ -399,7 +438,14 @@ function registerGoal(match, scoringTeam, side) {
   }
   const scorer = match.ball.scorer || nearestPlayerToPoint(match.players, match.ball.x, match.ball.y, scoringTeam, true);
   match.goalScorer = scorer;
-  if (scorer) scorer.celebrateTimer = 2.8;
+  if (scorer) {
+    scorer.celebrateTimer = 2.8;
+    scorer.goals += 1;
+  }
+  match.passLane = null;
+  setCommentary(match, scorer
+    ? `GOAL! ${scorer.name} scores for ${TEAMS[scoringTeam].name} — ${TEAMS[0].short} ${match.score[0]}–${match.score[1]} ${TEAMS[1].short}!`
+    : `GOAL for ${TEAMS[scoringTeam].name}!`);
   const goalX = side < 0 ? PITCH_LEFT : PITCH_RIGHT;
   match.ball.x = goalX + side * 13;
   match.ball.vx *= 0.12;
@@ -463,12 +509,14 @@ function resolveKeeperSave(match, keeper) {
     ball.countedOnTarget = true;
   }
   ball.isShot = false;
+  match.stats[keeper.team].saves += 1;
   playSaveSound();
   match.crowdExcitement = Math.max(match.crowdExcitement, 0.55);
   if (ballSpeed(ball) < 440) {
     giveBallToPlayer(ball, keeper);
     keeper.holdTimer = 0;
     setBanner(match, 'SAVED!', `${keeper.name} holds it`, 1.1);
+    setCommentary(match, `${keeper.name} keeps it out — held safely!`);
   } else {
     const outward = match.attackDir[keeper.team];
     ball.owner = null;
@@ -478,6 +526,7 @@ function resolveKeeperSave(match, keeper) {
     ball.lastTouchTeam = keeper.team;
     ball.receiver = null;
     setBanner(match, 'SAVED!', `${keeper.name} parries it away`, 1.1);
+    setCommentary(match, `Parried away by ${keeper.name} — what a stop!`);
   }
   return true;
 }
@@ -517,6 +566,7 @@ function updateKeeperHoldingBall(match, keeper, dt) {
   match.ball.receiver = choice.receiver;
   match.ball.passFromTeam = keeper.team;
   match.ball.passer = keeper;
+  match.stats[keeper.team].passAttempts += 1;
   match.ball.isShot = false;
   playKickSound(0.65);
 }
@@ -645,6 +695,7 @@ function stepBallAndResolve(match, dt) {
       match.crowdDip = 0.7;
       match.crowdExcitement = Math.max(match.crowdExcitement, 0.4);
       if (ball.isShot) ball.isShot = false;
+      setCommentary(match, 'Off the woodwork! So close!');
     }
   }
   for (const keeper of match.players.filter((player) => player.role === 'GK')) {
@@ -680,10 +731,13 @@ function updatePlayState(match, input, dt) {
   if (match.state !== 'play') return;
   separateOverlappingPlayers(match.players);
   updateControlledAssignment(match);
+  updatePassLanePreview(match);
   if (match.half === 1 && match.clock >= 2700) {
     match.state = 'halftime';
     match.stateTimer = 3;
+    match.passLane = null;
     setBanner(match, 'HALFTIME', `${TEAMS[0].short} ${match.score[0]} – ${match.score[1]} ${TEAMS[1].short}`, 3);
+    setCommentary(match, `Half-time: ${TEAMS[0].short} ${match.score[0]}–${match.score[1]} ${TEAMS[1].short}. Ends swap after the break.`);
     playWhistleSound(true);
     swellCrowd(0.12, 2);
     return;
@@ -691,6 +745,9 @@ function updatePlayState(match, input, dt) {
   if (match.clock >= 5400) {
     match.clock = 5400;
     match.state = 'fulltime';
+    match.passLane = null;
+    const verdict = match.score[0] > match.score[1] ? 'Lanterns lift the cup!' : match.score[0] < match.score[1] ? 'Harbor take the cup.' : 'Honours even.';
+    setCommentary(match, `Full time — ${verdict}`);
     playWhistleSound(true);
     swellCrowd(0.22, 3);
   }

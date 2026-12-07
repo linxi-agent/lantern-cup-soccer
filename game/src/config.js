@@ -23,7 +23,7 @@ export const SIX_YARD_HALF = 84;
 export const PENALTY_SPOT_DEPTH = 102;
 export const CENTER_CIRCLE_RADIUS = 76;
 
-export const PLAYER_RADIUS = 13;
+export const PLAYER_RADIUS = 14;
 export const BALL_RADIUS = 8;
 export const POST_RADIUS = 4;
 

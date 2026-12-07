@@ -3,7 +3,7 @@
 import { PITCH_CENTER_X, PITCH_CENTER_Y } from './config.js';
 import { placeBallAt, giveBallToPlayer } from './ball.js';
 import { resetPlayersToKickoff } from './players.js';
-import { setBanner, spawnConfetti, stepParticles, runHeadlessSimulation } from './match.js';
+import { setBanner, setCommentary, spawnConfetti, spawnGrassPuff, stepParticles, runHeadlessSimulation } from './match.js';
 
 export function parseShotParams(search) {
   const params = new URLSearchParams(search);
@@ -35,57 +35,74 @@ function setScoreAndClock(match, lanScore, harScore, half, clockSeconds) {
 function stageCoverAttack(match) {
   setScoreAndClock(match, 1, 0, 1, 23 * 60 + 41);
   match.state = 'play';
-  placePlayer(match, 0, 0, 112, 384, 1, 0, 100);
-  placePlayer(match, 0, 1, 300, 288, 1, 0.2, 92);
-  placePlayer(match, 0, 2, 322, 480, 1, -0.2, 90);
-  placePlayer(match, 0, 3, 522, 298, 1, 0.1, 86);
-  placePlayer(match, 0, 4, 562, 472, 1, -0.1, 84);
-  const scorer = placePlayer(match, 0, 5, 882, 358, 1, 0.12, 88);
-  placePlayer(match, 0, 6, 952, 296, 0.92, -0.3, 90);
-  placePlayer(match, 1, 0, 1170, 394, -1, 0, 100);
-  placePlayer(match, 1, 1, 932, 342, -0.92, 0.25, 82);
-  placePlayer(match, 1, 2, 984, 434, -0.9, -0.2, 80);
-  placePlayer(match, 1, 3, 702, 298, -0.8, 0.3, 85);
-  placePlayer(match, 1, 4, 724, 472, -0.8, -0.3, 83);
-  placePlayer(match, 1, 5, 518, 348, -1, 0.1, 88);
-  placePlayer(match, 1, 6, 542, 424, -1, -0.1, 87);
+  placePlayer(match, 0, 0, 114, 384, 1, 0, 100);
+  placePlayer(match, 0, 1, 392, 300, 1, 0.2, 92);
+  placePlayer(match, 0, 2, 408, 468, 1, -0.2, 90);
+  placePlayer(match, 0, 3, 756, 296, 1, 0.15, 86);
+  placePlayer(match, 0, 4, 806, 452, 1, -0.12, 84);
+  const scorer = placePlayer(match, 0, 5, 898, 364, 1, 0.1, 88);
+  const runner = placePlayer(match, 0, 6, 1002, 292, 0.94, -0.34, 91);
+  runner.speedNow = 262;
+  runner.sprinting = true;
+  placePlayer(match, 1, 0, 1162, 378, -1, 0.06, 100);
+  const presser = placePlayer(match, 1, 1, 946, 320, -0.85, 0.5, 81);
+  presser.speedNow = 238;
+  presser.sprinting = true;
+  const cover = placePlayer(match, 1, 4, 968, 416, -0.88, -0.42, 79);
+  cover.speedNow = 224;
+  placePlayer(match, 1, 2, 1022, 474, -0.9, -0.2, 80);
+  placePlayer(match, 1, 3, 696, 340, -0.8, 0.3, 85);
+  placePlayer(match, 1, 5, 640, 368, -1, 0.1, 88);
+  placePlayer(match, 1, 6, 664, 444, -1, -0.1, 87);
   giveBallToPlayer(match.ball, scorer);
   match.controlled = scorer;
   match.charge.active = true;
-  match.charge.power = 0.55;
-  match.chargeAim = { x: 0.97, y: 0.1 };
-  match.crowdExcitement = 0.35;
-  match.stats[0].shots = 5;
-  match.stats[0].onTarget = 3;
-  match.stats[1].shots = 3;
-  match.stats[1].onTarget = 1;
+  match.charge.power = 0.62;
+  match.chargeAim = { x: 0.99, y: -0.07 };
+  match.passLane = {
+    x1: match.ball.x, y1: match.ball.y,
+    x2: 1072, y2: 312,
+    receiverName: runner.name,
+  };
+  match.crowdExcitement = 0.42;
+  setCommentary(match, 'Jude shapes to shoot — two Harbor shirts closing in, Silas darting beyond!');
+  spawnGrassPuff(match, presser.x, presser.y + 10, 6);
+  spawnGrassPuff(match, cover.x, cover.y + 10, 5);
+  spawnGrassPuff(match, runner.x, runner.y + 10, 5);
+  match.stats[0] = { shots: 5, onTarget: 3, possession: 820, passes: 41, passAttempts: 49, tackles: 6, saves: 1 };
+  match.stats[1] = { shots: 3, onTarget: 1, possession: 640, passes: 33, passAttempts: 44, tackles: 5, saves: 2 };
 }
 
 function stageMidfieldPress(match) {
   setScoreAndClock(match, 2, 1, 2, 67 * 60 + 24);
   match.state = 'play';
   placePlayer(match, 0, 0, 1170, 384, -1, 0, 100);
-  placePlayer(match, 0, 1, 1010, 300, -1, 0.2, 74);
-  placePlayer(match, 0, 2, 1024, 468, -1, -0.2, 72);
-  const presser = placePlayer(match, 0, 3, 598, 342, 0.82, 0.42, 62);
-  placePlayer(match, 0, 4, 558, 444, 0.7, -0.5, 66);
-  placePlayer(match, 0, 5, 362, 348, -1, 0.1, 70);
-  placePlayer(match, 0, 6, 384, 424, -1, -0.1, 68);
+  placePlayer(match, 0, 1, 986, 296, -1, 0.2, 74);
+  placePlayer(match, 0, 2, 1008, 458, -1, -0.2, 72);
+  const presser = placePlayer(match, 0, 3, 594, 546, 0.62, 0.78, 62);
+  presser.speedNow = 244;
+  presser.sprinting = true;
+  const cover = placePlayer(match, 0, 4, 718, 544, -0.42, 0.9, 58);
+  cover.speedNow = 218;
+  placePlayer(match, 0, 5, 372, 336, -1, 0.1, 70);
+  placePlayer(match, 0, 6, 398, 432, -1, -0.1, 68);
   placePlayer(match, 1, 0, 112, 384, 1, 0, 100);
-  placePlayer(match, 1, 1, 296, 298, 1, 0.2, 76);
-  placePlayer(match, 1, 2, 318, 472, 1, -0.2, 75);
-  const carrier = placePlayer(match, 1, 3, 646, 372, 1, 0.08, 71);
-  placePlayer(match, 1, 4, 762, 452, 1, -0.2, 73);
-  placePlayer(match, 1, 5, 904, 338, 1, 0.1, 78);
-  placePlayer(match, 1, 6, 924, 432, 1, -0.1, 77);
+  placePlayer(match, 1, 1, 302, 300, 1, 0.2, 76);
+  placePlayer(match, 1, 2, 324, 468, 1, -0.2, 75);
+  const carrier = placePlayer(match, 1, 3, 654, 600, 0.18, -0.98, 16);
+  placePlayer(match, 1, 4, 776, 516, 0.7, -0.5, 44);
+  placePlayer(match, 1, 5, 892, 392, 1, 0.1, 78);
+  placePlayer(match, 1, 6, 918, 462, 1, -0.1, 77);
   giveBallToPlayer(match.ball, carrier);
   match.controlled = presser;
   match.teamPress = true;
-  match.crowdExcitement = 0.28;
-  match.stats[0].shots = 8;
-  match.stats[0].onTarget = 4;
-  match.stats[1].shots = 6;
-  match.stats[1].onTarget = 3;
+  match.crowdExcitement = 0.34;
+  setCommentary(match, 'Trapped against the touchline — the double-team closes the trap on a tiring Hugo!');
+  spawnGrassPuff(match, presser.x, presser.y + 10, 6);
+  spawnGrassPuff(match, cover.x, cover.y + 10, 5);
+  spawnGrassPuff(match, carrier.x, carrier.y + 10, 4);
+  match.stats[0] = { shots: 8, onTarget: 4, possession: 1500, passes: 63, passAttempts: 76, tackles: 10, saves: 2 };
+  match.stats[1] = { shots: 6, onTarget: 3, possession: 1290, passes: 52, passAttempts: 71, tackles: 8, saves: 3 };
 }
 
 function stageGoalCelebration(match) {
@@ -105,6 +122,9 @@ function stageGoalCelebration(match) {
   placePlayer(match, 1, 5, 820, 350, 0.6, 0, 69);
   placePlayer(match, 1, 6, 840, 430, 0.6, 0, 68);
   scorer.celebrateTimer = 2.6;
+  scorer.goals = 2;
+  match.players[6].goals = 1;
+  match.players[12].goals = 1;
   match.controlled = scorer;
   keeper.diveTimer = 0.32;
   keeper.diveX = 104;
@@ -113,18 +133,25 @@ function stageGoalCelebration(match) {
   match.ball.netPulse = 1;
   match.ball.netSide = -1;
   match.ball.scorer = scorer;
+  match.ball.isShot = true;
+  match.ball.trail = [];
+  for (let i = 0; i <= 13; i++) {
+    const t = i / 13;
+    const curveX = 318 + (84 - 318) * t;
+    const curveY = 452 + (PITCH_CENTER_Y - 452) * t - Math.sin(t * Math.PI) * 26;
+    match.ball.trail.push({ x: curveX, y: curveY, z: Math.sin(t * Math.PI) * 30 });
+  }
   match.goalScorer = scorer;
   match.state = 'goal';
   match.stateTimer = 2.4;
   match.crowdExcitement = 1;
   setBanner(match, 'GOAL!', `${scorer.name} scores for Lanterns`, 2.4);
+  setCommentary(match, `GOAL! ${scorer.name} buries it in the corner — Lanterns 3–1 up!`);
   spawnConfetti(match, 130, PITCH_CENTER_Y, 72);
   spawnConfetti(match, 210, 210, 36);
   spawnConfetti(match, PITCH_CENTER_X, 240, 30);
-  match.stats[0].shots = 11;
-  match.stats[0].onTarget = 6;
-  match.stats[1].shots = 7;
-  match.stats[1].onTarget = 3;
+  match.stats[0] = { shots: 11, onTarget: 6, possession: 1700, passes: 74, passAttempts: 90, tackles: 12, saves: 3 };
+  match.stats[1] = { shots: 7, onTarget: 3, possession: 1300, passes: 55, passAttempts: 76, tackles: 10, saves: 4 };
 }
 
 function stageFulltimeScreen(match) {
@@ -136,8 +163,11 @@ function stageFulltimeScreen(match) {
   placeBallAt(match.ball, PITCH_CENTER_X, PITCH_CENTER_Y);
   match.state = 'fulltime';
   match.crowdExcitement = 0.5;
-  match.stats[0] = { shots: 11, onTarget: 6, possession: 1620, passes: 86, tackles: 14 };
-  match.stats[1] = { shots: 7, onTarget: 3, possession: 1380, passes: 64, tackles: 11 };
+  match.players[5].goals = 2;
+  match.players[6].goals = 1;
+  match.players[12].goals = 1;
+  match.stats[0] = { shots: 11, onTarget: 6, possession: 1620, passes: 86, passAttempts: 104, tackles: 14, saves: 3 };
+  match.stats[1] = { shots: 7, onTarget: 3, possession: 1380, passes: 64, passAttempts: 88, tackles: 11, saves: 4 };
 }
 
 export function applyShotScene(match, shotName) {
