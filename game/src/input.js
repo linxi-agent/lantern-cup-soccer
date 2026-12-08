@@ -1,6 +1,7 @@
-// Keyboard and mouse input: held keys, pressed edges, aim direction, menu clicks.
+// Keyboard and mouse state: held keys, pressed edges, pointer aim and action bindings.
+import { VIEW_WIDTH, VIEW_HEIGHT, normalizeVector } from './config.js';
 
-const KEY_BINDINGS = {
+const ACTION_KEYS = {
   up: ['KeyW', 'ArrowUp'],
   down: ['KeyS', 'ArrowDown'],
   left: ['KeyA', 'ArrowLeft'],
@@ -15,87 +16,114 @@ const KEY_BINDINGS = {
   mute: ['KeyM'],
   confirm: ['Enter'],
   restart: ['KeyR'],
-  menuLeft: ['ArrowLeft', 'KeyA'],
-  menuRight: ['ArrowRight', 'KeyD'],
-  menuUp: ['ArrowUp', 'KeyW'],
-  menuDown: ['ArrowDown', 'KeyS'],
 };
 
 export function createInputState(canvas) {
   const held = new Set();
   const pressedEdges = new Set();
   const state = {
-    moveX: 0, moveY: 0,
-    mouseX: 640, mouseY: 360, mouseSeenAt: -10, mouseDownLeft: false, mouseDownRight: false,
-    time: 0, gestureSeen: false,
-    clicked: false, clickX: 0, clickY: 0,
+    mouseX: VIEW_WIDTH / 2,
+    mouseY: VIEW_HEIGHT / 2,
+    mouseMovedAt: -10,
+    mouseLeftHeld: false,
+    mouseRightHeld: false,
+    mouseLeftPressed: false,
+    mouseRightPressed: false,
+    time: 0,
   };
 
-  function isHeld(action) {
-    return KEY_BINDINGS[action].some((code) => held.has(code));
-  }
-  function wasPressed(action) {
-    return KEY_BINDINGS[action].some((code) => pressedEdges.has(code));
-  }
-
   window.addEventListener('keydown', (event) => {
-    if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.code)) event.preventDefault();
+    if (event.code === 'Space' || event.code.startsWith('Arrow')) event.preventDefault();
     if (!held.has(event.code)) pressedEdges.add(event.code);
     held.add(event.code);
-    state.gestureSeen = true;
   });
-  window.addEventListener('keyup', (event) => held.delete(event.code));
-  window.addEventListener('blur', () => held.clear());
+  window.addEventListener('keyup', (event) => {
+    held.delete(event.code);
+  });
+  window.addEventListener('blur', () => {
+    held.clear();
+    state.mouseLeftHeld = false;
+    state.mouseRightHeld = false;
+  });
 
-  function toCanvasPoint(event) {
+  function pointerToCanvas(event) {
     const rect = canvas.getBoundingClientRect();
+    const scaleX = VIEW_WIDTH / rect.width;
+    const scaleY = VIEW_HEIGHT / rect.height;
     return {
-      x: (event.clientX - rect.left) * (canvas.width / rect.width),
-      y: (event.clientY - rect.top) * (canvas.height / rect.height),
+      x: (event.clientX - rect.left) * scaleX,
+      y: (event.clientY - rect.top) * scaleY,
     };
   }
+
   canvas.addEventListener('mousemove', (event) => {
-    const point = toCanvasPoint(event);
+    const point = pointerToCanvas(event);
     state.mouseX = point.x;
     state.mouseY = point.y;
-    state.mouseSeenAt = state.time;
+    state.mouseMovedAt = state.time;
   });
   canvas.addEventListener('mousedown', (event) => {
-    const point = toCanvasPoint(event);
+    const point = pointerToCanvas(event);
     state.mouseX = point.x;
     state.mouseY = point.y;
-    state.mouseSeenAt = state.time;
-    state.gestureSeen = true;
-    if (event.button === 0) { state.mouseDownLeft = true; state.clicked = true; state.clickX = point.x; state.clickY = point.y; }
-    if (event.button === 2) state.mouseDownRight = true;
+    state.mouseMovedAt = state.time;
+    if (event.button === 0) {
+      state.mouseLeftHeld = true;
+      state.mouseLeftPressed = true;
+    }
+    if (event.button === 2) {
+      state.mouseRightHeld = true;
+      state.mouseRightPressed = true;
+    }
   });
   window.addEventListener('mouseup', (event) => {
-    if (event.button === 0) state.mouseDownLeft = false;
-    if (event.button === 2) state.mouseDownRight = false;
+    if (event.button === 0) state.mouseLeftHeld = false;
+    if (event.button === 2) state.mouseRightHeld = false;
   });
   canvas.addEventListener('contextmenu', (event) => event.preventDefault());
 
-  function refreshInput(dt) {
-    state.time += dt;
-    state.moveX = (isHeld('right') ? 1 : 0) - (isHeld('left') ? 1 : 0);
-    state.moveY = (isHeld('down') ? 1 : 0) - (isHeld('up') ? 1 : 0);
-    const length = Math.sqrt(state.moveX * state.moveX + state.moveY * state.moveY);
-    if (length > 1) { state.moveX /= length; state.moveY /= length; }
-  }
-  function clearPressedEdges() {
-    pressedEdges.clear();
-    state.clicked = false;
-  }
-  function aimDirectionFrom(fromX, fromY, facingX, facingY) {
-    if (state.time - state.mouseSeenAt < 2.5) {
-      const dx = state.mouseX - fromX;
-      const dy = state.mouseY - fromY;
-      const length = Math.sqrt(dx * dx + dy * dy);
-      if (length > 24) return { x: dx / length, y: dy / length };
-    }
-    if (state.moveX !== 0 || state.moveY !== 0) return { x: state.moveX, y: state.moveY };
-    return { x: facingX, y: facingY };
+  function isActionHeld(action) {
+    if (action === 'pass' && state.mouseLeftHeld) return true;
+    if (action === 'shoot' && state.mouseRightHeld) return true;
+    return ACTION_KEYS[action].some((code) => held.has(code));
   }
 
-  return { state, isHeld, wasPressed, refreshInput, clearPressedEdges, aimDirectionFrom };
+  function wasActionPressed(action) {
+    if (action === 'pass' && state.mouseLeftPressed) return true;
+    if (action === 'shoot' && state.mouseRightPressed) return true;
+    return ACTION_KEYS[action].some((code) => pressedEdges.has(code));
+  }
+
+  function readMoveVector() {
+    let x = 0;
+    let y = 0;
+    if (isActionHeld('left')) x -= 1;
+    if (isActionHeld('right')) x += 1;
+    if (isActionHeld('up')) y -= 1;
+    if (isActionHeld('down')) y += 1;
+    if (x === 0 && y === 0) return { x: 0, y: 0, active: false };
+    const unit = normalizeVector(x, y);
+    return { x: unit.x, y: unit.y, active: true };
+  }
+
+  function aimDirectionFor(player) {
+    const move = readMoveVector();
+    if (move.active) return { x: move.x, y: move.y };
+    if (state.time - state.mouseMovedAt < 2.5) {
+      return normalizeVector(state.mouseX - player.x, state.mouseY - player.y);
+    }
+    return { x: player.facingX, y: player.facingY };
+  }
+
+  function advanceInputClock(dt) {
+    state.time += dt;
+  }
+
+  function clearPressedEdges() {
+    pressedEdges.clear();
+    state.mouseLeftPressed = false;
+    state.mouseRightPressed = false;
+  }
+
+  return { isActionHeld, wasActionPressed, readMoveVector, aimDirectionFor, advanceInputClock, clearPressedEdges, state };
 }

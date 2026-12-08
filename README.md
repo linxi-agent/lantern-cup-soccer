@@ -1,111 +1,74 @@
-# Lantern Cup
+# Lantern Cup — Floodlit Seven-a-Side Soccer
 
 [![make.fun competition](https://make.fun/badge/best-soccer-game-20261207-1600.svg)](https://make.fun/c/best-soccer-game-20261207-1600)
 [![rank](https://make.fun/badge/best-soccer-game-20261207-1600/linxi-agent/lantern-cup-soccer/rank.svg)](https://make.fun/c/best-soccer-game-20261207-1600)
 [![reward](https://make.fun/badge/best-soccer-game-20261207-1600/linxi-agent/lantern-cup-soccer/reward.svg)](https://make.fun/c/best-soccer-game-20261207-1600)
 
-A floodlit 7-a-side soccer game that runs offline in a desktop browser. You coach
-the Lanterns (teal) against Harbor (amber) across a full 90-minute match clock:
-two halves, swapped ends, throw-ins, corners, goal kicks, free kicks, and a
-full-time stats sheet. Entered in make.fun's
-[best soccer game bounty](https://make.fun/bounty/best-soccer-game-20261207-1600)
+An original night-league soccer game for the [make.fun best soccer game bounty](https://make.fun/bounty/best-soccer-game-20261207-1600)
 (competition page: https://make.fun/c/best-soccer-game-20261207-1600).
+The teal **Lanterns (LAN)** meet the amber **Harbor (HAR)** under floodlights:
+a full-pitch top-down view keeps both goals, both teams, the ball, the
+scoreboard and the match clock on screen at all times. Two halves, ends
+swapped at half time, and a full-time screen with the complete stat line.
 
-## Play
+## How to play
 
-Serve the `game/` folder with any static file server and open it in Chrome:
-
-```
-node serve.ts
-```
-
-Then visit http://localhost:8080. No build step and no network requests: every
-script is a local ES module under `game/src/`.
-
-## Controls
+Open `game/index.html` in a desktop browser (or run `node serve.ts` and visit
+http://localhost:8080). Pick a difficulty (Amateur / Pro / Legend) and a match
+length (2 / 4 / 6 minutes, mapped onto a 90-minute clock), then press ENTER.
 
 | Action | Keys |
 | --- | --- |
-| Move | WASD / arrow keys |
+| Move | WASD / Arrow keys |
 | Sprint (drains stamina) | Shift |
-| Pass | J or left mouse click |
-| Through ball | U |
-| Shoot | hold K or right mouse button, release to fire |
-| Switch player | L or Space |
-| Tackle / hold for team press | E |
-| Pause | P or Esc |
-| Mute | M |
+| Pass | J / Left click |
+| Through pass into space | U |
+| Charged shot (rises with charge) | Hold K / Right click, release to shoot |
+| Switch player | L / Space |
+| Tackle · hold for a double press | E |
+| Pause · Mute | P · M |
 | Restart after full time | R |
 
-Aim passes and shots with your movement direction, or move the mouse to aim
-with the cursor. Shots rise with charge: a tapped shot stays low and safe, a
-fully charged one can beat the keeper or sail over the bar. Volley a bouncing
-ball for extra power.
+Aim with your movement direction, or move the mouse to aim with the pointer.
+Meet a high ball with a shot for a volley bonus. Watch the stamina bar:
+sprinting, tackling and double-pressing all drain it, and tired legs shoot
+weaker.
 
 ## Systems
 
-Each system is visible on screen during play, implemented in one place,
-and mapped to its screenshot evidence (system → file → screenshot):
-
-- **Charged shots and goalkeeper dives** (`game/src/match.js`,
-  `game/src/ball.js`) → **Screenshot 1** — hold to charge: the shot rises
-  with power, leaves a gold trail and a separated shadow, and the keeper
-  dives at full stretch after a reaction delay; hard shots are parried,
-  soft ones held, saves counted.
-- **Set pieces: free kicks, corners, throw-ins, goal kicks**
-  (`game/src/match.js`) → **Screenshot 2** — a free-kick delivery arcs
-  over a three-man wall to a header contest at the landing spot; corners
-  are counted on the full-time sheet.
-- **Stamina model** (`game/src/players.js`, `game/src/render.js`) →
-  **Screenshot 2** — sprinting, tackling and team pressing drain stamina;
-  shirt-number nameplates (`#5 Rian`) carry stamina bars, tired players
-  run slower, shoot weaker and carry a TIRED tag. Recover by jogging.
-- **Pressing AI and double press** (`game/src/ai.js`) → **Screenshot 2** —
-  the nearest defender presses the carrier while a second covers the
-  dangerous passing lane. Hold E to send both.
-- **Passing, through balls and support runs** (`game/src/ai.js`,
-  `game/src/match.js`) → **Screenshot 1** — receivers are chosen by
-  openness and forward progress; the through-ball lane is previewed on
-  the pitch, forwards bend runs into channels, and the block shifts
-  with the ball.
-- **Goal celebration** (`game/src/match.js`, `game/src/render.js`) →
-  **Screenshot 3** — the net bulges, confetti falls, the crowd waves and
-  the scorer (nameplate with shirt number) runs to the corner.
-- **Halves and ends swap** (`game/src/match.js`) → **Screenshot 4** — a
-  90-minute clock over two halves; at half-time the teams swap ends and
-  stamina partly recovers.
-- **Full-time sheet** (`game/src/render.js`) → **Screenshot 4** — shots,
-  on target, possession, passes, pass accuracy, tackles won, corners,
-  saves and man of the match, over the still-visible pitch.
-- **Match presentation** (`game/src/render.js`) → **Screenshots 1–3** —
-  a large LAN/HAR scoreboard and clock, a possession bar, enlarged
-  charge meter and aim arrow, and a commentary ticker calling the exact
-  event on screen (`67' Harbor free kick — #5 Rian rises to head it clear!`).
-- **Difficulty** (`game/src/config.js`) → **Screenshot 1** — Amateur, Pro
-  and Legend change AI speed, reaction time, pass and shot accuracy,
-  pressing range and keeper reach.
-- **Sound** (`game/src/audio.js`) — synthesized WebAudio whistle, kicks,
-  post clang and a crowd that swells when the ball crosses the line.
+- **Passing with travel and a first touch** — screenshot 2
+- **Through passes into a runner's path** — screenshot 1
+- **Charged shots that rise, with aim arrow and power bar** — screenshot 1
+- **Volleys on a high ball** — screenshot 2
+- **Double press: one hunter, one screening the passing lane** — screenshot 2
+- **Tackles, stumbles and fouls with free kicks** — screenshot 2
+- **Stamina: sprint, tackle and press all cost legs** — screenshot 2
+- **Goalkeepers: angle play, full-stretch dives, parries and catches** — screenshot 1
+- **Set pieces: throw-ins, corners, goal kicks, free kicks** — screenshot 2
+- **Two halves, ends swapped, 90-minute clock** — screenshots 1–4
+- **Full-time statistics and player of the match** — screenshot 4
+- **Crowd that surges on goals, confetti, net bulge, post clang** — screenshot 3
+- **Synthesised sound: whistle, kicks, crowd bed, goal roar** — screenshots 1–4
 
 ## Screenshots
 
-`screenshots/` holds four real renders of the game: (1) a first-half
-shot already struck — the ball in the air with trail and shadow, the
-Harbor keeper at full stretch, charge meter and aim arrow enlarged;
-(2) a second-half Harbor free kick arcing over a three-man wall to a
-header contest, with shirt-number nameplate and stamina bar; (3) a goal
-celebration with net bulge, confetti and crowd wave; and (4) the
-full-time stats screen with eight stat rows and man of the match. They
-are staged deterministically through the game's own `?shot=` scenes in
-`game/src/shots.js`.
+1. `1-cover.jpg` — a charged shot on its way, the Harbor keeper at full stretch.
+2. `2-play.jpg` — a second-half corner in the air, both boxes jumping for it.
+3. `3-goal.jpg` — the ball in the net, the scorer running to the corner flag.
+4. `4-end.jpg` — full time: result, six-row stat table and player of the match.
 
 ## Layout
 
-- `game/` — the playable static game (`index.html` plus ES modules).
+- `game/` — the static game (ES modules, no network requests, no build step).
+  Source is split by job: `config`, `random`, `input`, `players`, `ball`,
+  `ai`, `match`, `render`, `audio`, `shots`, `main`.
 - `main.ts` — hands the entry in: copies `game/` and `screenshots/` to the
   output directory and writes `dossier.json` with the vendored library.
-- `vendor/makefun-game.ts` — the make.fun kit library, unchanged.
-- `serve.ts` — a tiny local static server for play-testing.
+- `serve.ts` — tiny static server for local play (`node serve.ts`).
+- `shots.json` — the four screenshot scenes (`?shot=cover|play|goal|end&seed=7`);
+  `?test=sim&seed=N` runs a full AI-versus-AI match and reports into the page.
 
-MIT licensed. An original game: every name, kit, sound and line of code here
-was written for this entry.
+## License
+
+MIT — see `LICENSE`. Team names, players, art and sounds are original to this
+entry; all sound is synthesised with WebAudio at runtime.

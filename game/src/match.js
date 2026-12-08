@@ -1,34 +1,16 @@
-// Match orchestration: clock, kickoffs, goals, set pieces, tackles, saves and stats.
-
+// Match flow: state machine, clock, scoring, set pieces, fouls, statistics and the human controls.
 import {
-  PITCH_LEFT, PITCH_RIGHT, PITCH_TOP, PITCH_BOTTOM, PITCH_CENTER_X, PITCH_CENTER_Y,
-  GOAL_MOUTH_HALF, DIFFICULTIES, MATCH_LENGTHS, TEAMS,
-  clampValue, normalizeVector, distanceBetween,
+  PITCH_LEFT, PITCH_RIGHT, PITCH_TOP, PITCH_BOTTOM, CENTER_X, CENTER_Y,
+  GOAL_HALF_HEIGHT, PLAYERS_PER_TEAM, DIFFICULTIES, TEAMS,
+  clampValue, distanceBetween, normalizeVector, attackingGoalX,
 } from './config.js';
 import { createSeededRandom } from './random.js';
 import {
-  createTeamPlayers, resetPlayersToKickoff, movePlayerToward, movePlayerWithInput,
-  updatePlayerStamina, separateOverlappingPlayers, nearestPlayerToPoint, staminaShotFactor,
+  createTeamPlayers, resetPlayersForKickoff, movePlayerToward,
+  drainStamina, recoverStamina, staminaSpeedFactor, playersSortedByDistance, nearestPlayerTo,
 } from './players.js';
-import {
-  createBall, placeBallAt, giveBallToPlayer, kickBallToward, dribbleBallWithOwner,
-  stepLooseBall, checkBallCrossedGoalLine, checkBallOutOfBounds, trapLooseBall, ballSpeed,
-} from './ball.js';
-import {
-  attackingGoalX, computeAiMoveTarget, choosePassReceiver, predictBallCrossingY,
-} from './ai.js';
-import {
-  playKickSound, playPostSound, playWhistleSound, playTackleSound, playSaveSound,
-  playGoalSound, playClickSound, swellCrowd,
-} from './audio.js';
-
-export const TITLE_LAYOUT = {
-  difficultyRowY: 332,
-  lengthRowY: 384,
-  startButtonY: 472,
-  rowHeight: 44,
-  startHeight: 56,
-};
+import { createBall, placeBallAt, giveBallToPlayer, kickBallToward, updateBallPhysics, ballSpeed, ballIsGoal, ballCrossedGoalLine } from './ball.js';
+import { teamPlayers, opponentTeam, decideCarrierAction, shapeTeamWithoutBall, runGoalkeeperBrain, bestPassTarget } from './ai.js';
 
 export function formatMatchClock(totalSeconds) {
   const clamped = clampValue(Math.floor(totalSeconds), 0, 5400);
@@ -37,849 +19,817 @@ export function formatMatchClock(totalSeconds) {
   return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
 }
 
-function freshStats() {
-  return { shots: 0, onTarget: 0, possession: 0, passes: 0, passAttempts: 0, tackles: 0, saves: 0, corners: 0 };
+function freshTeamStats() {
+  return { shots: 0, onTarget: 0, possessionSeconds: 0, passes: 0, tackles: 0, corners: 0 };
 }
 
-export function recordCornerAwardedForTeam(match, teamId) {
-  match.stats[teamId].corners += 1;
-}
-
-export function showSetPieceArcTowardLandingSpot(match, fromX, fromY, landingX, landingY, label) {
-  match.setPieceArc = { x1: fromX, y1: fromY, x2: landingX, y2: landingY, label };
-  match.setPieceArcTimer = 2.2;
-}
-
-export function createMatch(settings) {
-  const difficultyIndex = settings.difficultyIndex ?? 1;
-  const lengthIndex = settings.lengthIndex ?? 1;
+export function createMatch(options) {
+  const difficulty = DIFFICULTIES[options.difficultyIndex || 0];
+  const durationMinutes = options.durationMinutes || 4;
   const match = {
-    players: [...createTeamPlayers(0, 1), ...createTeamPlayers(1, -1)],
-    ball: createBall(),
-    score: [0, 0],
-    stats: [freshStats(), freshStats()],
+    difficulty,
+    difficultyIndex: options.difficultyIndex || 0,
+    durationMinutes,
+    humanTeam: options.humanTeam === undefined ? 0 : options.humanTeam,
+    rng: createSeededRandom(options.seed || 7),
+    state: 'kickoff',
+    stateTimer: 0.8,
+    time: 0,
+    clockSeconds: 0,
+    clockRate: 5400 / (durationMinutes * 60),
     half: 1,
-    clock: 0,
-    state: 'title',
-    stateTimer: 0,
-    attackDir: [1, -1],
-    playerTeam: 0,
-    controlled: null,
-    charge: { active: false, power: 0 },
-    banner: { text: '', sub: '', timer: 0 },
-    setpiece: null,
-    difficulty: DIFFICULTIES[difficultyIndex],
-    difficultyIndex,
-    lengthIndex,
-    realSeconds: MATCH_LENGTHS[lengthIndex].realSeconds,
-    demoMode: Boolean(settings.demoMode),
-    rng: createSeededRandom(settings.seed ?? 7),
-    seed: settings.seed ?? 7,
-    elapsed: 0,
-    stepCount: 0,
-    frameDt: 1 / 60,
+    score: [0, 0],
+    attackDirection: [1, -1],
+    firstKickoffTeam: 0,
+    stats: [freshTeamStats(), freshTeamStats()],
+    recentPossession: [1, 1],
+    ball: createBall(),
+    players: [],
+    controlledPlayer: null,
+    charge: { active: false, value: 0, player: null },
+    banner: { title: '', subtitle: '', timer: 0 },
+    commentary: { text: '', timer: 0 },
     particles: [],
-    crowdExcitement: 0,
-    crowdDip: 0,
-    goalScorer: null,
-    kickoffTeam: 0,
-    teamPress: false,
-    commentary: 'Welcome to the Lantern Cup — a floodlit 7-a-side night.',
-    passLane: null,
-    setPieceArc: null,
-    setPieceArcTimer: 0,
-    paused: false,
-    lastPossessionTeam: -1,
-    prevMouseLeft: false,
-    prevMouseRight: false,
-    titleRow: 0,
-    shotMode: false,
+    confetti: [],
+    crowdExcitement: 0.3,
+    netBulge: 0,
+    netSide: null,
+    pendingSetPiece: null,
+    events: [],
+    staged: false,
+    playerOfMatch: '',
+    lastScorer: null,
   };
-  match.controlled = match.players[3];
-  placeBallAt(match.ball, PITCH_CENTER_X, PITCH_CENTER_Y);
+  match.players = [
+    ...createTeamPlayers(0, match.attackDirection[0]),
+    ...createTeamPlayers(1, match.attackDirection[1]),
+  ];
+  match.passBall = (player, through, targetHint) => passBall(match, player, through, targetHint);
+  match.shootBall = (player, charge) => shootBall(match, player, charge);
+  match.tackleAttempt = (player) => tackleAttempt(match, player);
+  resetForKickoff(match, match.firstKickoffTeam);
+  showBanner(match, 'KICK OFF', `${TEAMS[0].name} v ${TEAMS[1].name} — ${difficulty.name}`, 1.6);
+  setCommentary(match, 'We are under way under the floodlights.');
   return match;
 }
 
-export function setBanner(match, text, sub, seconds) {
-  match.banner.text = text;
-  match.banner.sub = sub || '';
-  match.banner.timer = seconds;
+export function showBanner(match, title, subtitle, seconds) {
+  match.banner = { title, subtitle: subtitle || '', timer: seconds || 2 };
 }
 
 export function setCommentary(match, text) {
-  match.commentary = text;
+  const minute = Math.floor(match.clockSeconds / 60) + 1;
+  match.commentary = { text: `${minute}' ${text}`, timer: 4.5 };
 }
 
-export function updatePassLanePreview(match) {
-  const ball = match.ball;
-  const owner = ball.owner;
-  if (match.demoMode || !owner || owner.team !== match.playerTeam || owner !== match.controlled) {
-    match.passLane = null;
-    return;
-  }
-  const choice = choosePassReceiver(match, owner, { x: owner.facingX, y: owner.facingY }, true);
-  if (!choice) {
-    match.passLane = null;
-    return;
-  }
-  match.passLane = {
-    x1: ball.x, y1: ball.y,
-    x2: choice.targetX, y2: choice.targetY,
-    receiverName: choice.receiver.name,
-  };
+function pushEvent(match, name, data) {
+  match.events.push({ name, data });
 }
 
-export function spawnGrassPuff(match, x, y, count = 5) {
-  for (let i = 0; i < count; i++) {
-    match.particles.push({
-      x, y, vx: match.rng.randomBetween(-40, 40), vy: match.rng.randomBetween(-70, -15),
-      life: match.rng.randomBetween(0.3, 0.6), maxLife: 0.6, kind: 'grass', size: match.rng.randomBetween(2, 4),
-    });
-  }
-}
-
-export function spawnConfetti(match, x, y, count = 42) {
-  const colors = ['#17b8a6', '#f2a81d', '#f4f1e6', '#e5488c', '#ffd94d'];
-  for (let i = 0; i < count; i++) {
-    match.particles.push({
-      x: x + match.rng.randomBetween(-30, 30), y: y + match.rng.randomBetween(-14, 14),
-      vx: match.rng.randomBetween(-160, 160), vy: match.rng.randomBetween(-260, -60),
-      life: match.rng.randomBetween(1.2, 2.4), maxLife: 2.4, kind: 'confetti',
-      size: match.rng.randomBetween(4, 7.5), color: colors[i % colors.length],
-      spin: match.rng.randomBetween(0, 6.28),
-    });
-  }
-}
-
-export function stepParticles(match, dt) {
-  for (const particle of match.particles) {
-    particle.life -= dt;
-    if (particle.kind === 'confetti') {
-      particle.vy += 320 * dt;
-      particle.vx *= 1 - 0.7 * dt;
-      particle.spin += dt * 6;
-    } else {
-      particle.vy += 190 * dt;
-    }
-    particle.x += particle.vx * dt;
-    particle.y += particle.vy * dt;
-  }
-  match.particles = match.particles.filter((particle) => particle.life > 0);
-}
-
-export function setupKickoff(match, kickoffTeam, bannerText) {
-  resetPlayersToKickoff(match.players, match.attackDir);
-  placeBallAt(match.ball, PITCH_CENTER_X, PITCH_CENTER_Y);
-  match.kickoffTeam = kickoffTeam;
-  const taker = match.players[kickoffTeam * 7 + 5];
-  taker.x = PITCH_CENTER_X - match.attackDir[kickoffTeam] * 14;
-  taker.y = PITCH_CENTER_Y;
-  const partner = match.players[kickoffTeam * 7 + 6];
-  partner.x = PITCH_CENTER_X - match.attackDir[kickoffTeam] * 26;
-  partner.y = PITCH_CENTER_Y + 34;
+export function resetForKickoff(match, kickoffTeam) {
+  const taker = resetPlayersForKickoff(match, kickoffTeam);
+  placeBallAt(match.ball, CENTER_X, CENTER_Y);
+  giveBallToPlayer(match.ball, taker);
   match.state = 'kickoff';
-  match.stateTimer = 1.15;
+  match.stateTimer = 0.75;
   match.charge.active = false;
-  match.charge.power = 0;
-  match.passLane = null;
-  setBanner(match, bannerText, `${TEAMS[kickoffTeam].name} to kick off`, 1.15);
-  setCommentary(match, `Kick-off — ${TEAMS[kickoffTeam].name} get us under way under the lights.`);
+  refreshControlledPlayer(match);
 }
 
-export function startMatchFromTitle(match) {
-  match.score = [0, 0];
-  match.stats = [freshStats(), freshStats()];
-  match.half = 1;
-  match.clock = 0;
-  match.attackDir = [1, -1];
-  for (const player of match.players) {
-    player.stamina = 100;
-    player.goals = 0;
+export function refreshControlledPlayer(match) {
+  if (match.humanTeam < 0) {
+    match.controlledPlayer = null;
+    return;
   }
-  setupKickoff(match, 0, 'KICK OFF');
-}
-
-export function restartMatch(match) {
-  const fresh = createMatch({
-    difficultyIndex: match.difficultyIndex,
-    lengthIndex: match.lengthIndex,
-    seed: match.seed + 1,
-    demoMode: match.demoMode,
-  });
-  Object.assign(match, fresh);
-  startMatchFromTitle(match);
-}
-
-export function returnToTitle(match) {
-  const fresh = createMatch({
-    difficultyIndex: match.difficultyIndex,
-    lengthIndex: match.lengthIndex,
-    seed: match.seed,
-    demoMode: match.demoMode,
-  });
-  Object.assign(match, fresh);
-}
-
-export function updateTitle(match, input) {
-  match.elapsed += match.frameDt;
-  stepParticles(match, match.frameDt);
-  if (input.wasPressed('menuUp') || input.wasPressed('menuDown')) {
-    match.titleRow = match.titleRow === 0 ? 1 : 0;
-    playClickSound();
+  const owner = match.ball.owner;
+  if (owner && owner.team === match.humanTeam) {
+    match.controlledPlayer = owner;
+    return;
   }
-  const change = (input.wasPressed('menuRight') ? 1 : 0) - (input.wasPressed('menuLeft') ? 1 : 0);
-  if (change !== 0) {
-    if (match.titleRow === 0) {
-      match.difficultyIndex = (match.difficultyIndex + change + DIFFICULTIES.length) % DIFFICULTIES.length;
-      match.difficulty = DIFFICULTIES[match.difficultyIndex];
-    } else {
-      match.lengthIndex = (match.lengthIndex + change + MATCH_LENGTHS.length) % MATCH_LENGTHS.length;
-      match.realSeconds = MATCH_LENGTHS[match.lengthIndex].realSeconds;
-    }
-    playClickSound();
-  }
-  if (input.state.clicked) {
-    const y = input.state.clickY;
-    if (y >= TITLE_LAYOUT.difficultyRowY && y < TITLE_LAYOUT.difficultyRowY + TITLE_LAYOUT.rowHeight) {
-      match.difficultyIndex = (match.difficultyIndex + 1) % DIFFICULTIES.length;
-      match.difficulty = DIFFICULTIES[match.difficultyIndex];
-      playClickSound();
-      return;
-    }
-    if (y >= TITLE_LAYOUT.lengthRowY && y < TITLE_LAYOUT.lengthRowY + TITLE_LAYOUT.rowHeight) {
-      match.lengthIndex = (match.lengthIndex + 1) % MATCH_LENGTHS.length;
-      match.realSeconds = MATCH_LENGTHS[match.lengthIndex].realSeconds;
-      playClickSound();
-      return;
-    }
-  }
-  if (input.wasPressed('confirm') || input.state.clicked) {
-    playClickSound();
-    startMatchFromTitle(match);
-  }
-}
-
-function executePass(match, passer, choice, throughBall) {
-  const distance = distanceBetween(match.ball.x, match.ball.y, choice.targetX, choice.targetY);
-  const speed = clampValue(distance * 2.05, 270, 660);
-  kickBallToward(match.ball, passer, choice.targetX, choice.targetY, speed, throughBall ? 30 : 0);
-  match.ball.receiver = choice.receiver;
-  match.ball.passFromTeam = passer.team;
-  match.ball.passer = passer;
-  match.ball.isShot = false;
-  match.stats[passer.team].passAttempts += 1;
-  if (throughBall) setCommentary(match, `${passer.name} threads it through for ${choice.receiver.name}!`);
-  playKickSound(0.35);
-  spawnGrassPuff(match, match.ball.x, match.ball.y, 3);
-}
-
-function executeShoot(match, shooter, targetX, targetY, charge) {
-  const volley = match.ball.z > 10;
-  const speed = (405 + 505 * charge) * staminaShotFactor(shooter) * (volley ? 1.22 : 1);
-  const lift = (24 + 330 * Math.pow(charge, 1.6)) * (volley ? 0.65 : 1);
-  kickBallToward(match.ball, shooter, targetX, targetY, speed, lift);
-  match.ball.isShot = true;
-  match.ball.countedOnTarget = false;
-  match.ball.shotTeam = shooter.team;
-  match.ball.scorer = shooter;
-  match.ball.receiver = null;
-  match.stats[shooter.team].shots += 1;
-  setCommentary(match, `${shooter.name} lets fly for ${TEAMS[shooter.team].name}!`);
-  const keeper = match.players.find((player) => player.team !== shooter.team && player.role === 'GK');
-  if (keeper) keeper.reactionTimer = 0;
-  playKickSound(0.55 + charge * 0.45);
-  spawnGrassPuff(match, match.ball.x, match.ball.y, 6);
-}
-
-function executePlayerPass(match, input, throughBall) {
-  const passer = match.controlled;
-  if (!passer || match.ball.owner !== passer) return;
-  const aim = input.aimDirectionFrom(passer.x, passer.y, passer.facingX, passer.facingY);
-  const choice = choosePassReceiver(match, passer, aim, throughBall);
-  if (choice) executePass(match, passer, choice, throughBall);
-}
-
-function executePlayerShoot(match, input, charge) {
-  const shooter = match.controlled;
-  if (!shooter || match.ball.owner !== shooter) return;
-  const aim = input.aimDirectionFrom(match.ball.x, match.ball.y, shooter.facingX, shooter.facingY);
-  const attackDir = match.attackDir[0];
-  const goalX = attackingGoalX(match, 0);
-  let targetX;
-  let targetY;
-  if (aim.x * attackDir > 0.22) {
-    const t = (goalX - match.ball.x) / aim.x;
-    targetX = goalX;
-    targetY = clampValue(match.ball.y + aim.y * t, PITCH_CENTER_Y - GOAL_MOUTH_HALF - 95, PITCH_CENTER_Y + GOAL_MOUTH_HALF + 95);
-  } else {
-    targetX = match.ball.x + aim.x * 430;
-    targetY = match.ball.y + aim.y * 430;
-  }
-  executeShoot(match, shooter, targetX, targetY, charge);
-}
-
-function startTackle(match, tackler, isAi) {
-  if (tackler.tackleCooldown > 0 || tackler.stumbleTimer > 0) return;
-  tackler.tackleTimer = 0.28;
-  tackler.tackleCooldown = isAi ? 1.6 : 0.9;
-  tackler.stamina = clampValue(tackler.stamina - 5, 0, 100);
-  tackler.x += tackler.facingX * 9;
-  tackler.y += tackler.facingY * 9;
-  spawnGrassPuff(match, tackler.x, tackler.y, 4);
-}
-
-function resolveTackleContact(match, tackler) {
-  const ball = match.ball;
-  const carrier = ball.owner;
-  if (!carrier || carrier.team === tackler.team) return false;
-  if (distanceBetween(tackler.x, tackler.y, ball.x, ball.y) > 31) return false;
-  tackler.tackleTimer = 0;
-  const toCarrier = normalizeVector(carrier.x - tackler.x, carrier.y - tackler.y);
-  const fromBehind = carrier.facingX * toCarrier.x + carrier.facingY * toCarrier.y < -0.3;
-  const foulChance = fromBehind ? 0.45 : 0.12;
-  if (match.rng.randomChance(foulChance)) {
-    carrier.stumbleTimer = 0.8;
-    playWhistleSound(false);
-    setupSetpiece(match, 'freekick', carrier.team, ball.x, ball.y);
-    return true;
-  }
-  const pokeDirection = normalizeVector(
-    tackler.facingX + match.rng.randomBetween(-0.4, 0.4),
-    tackler.facingY + match.rng.randomBetween(-0.4, 0.4),
+  const nearest = nearestPlayerTo(
+    teamPlayers(match, match.humanTeam),
+    match.ball.x, match.ball.y,
+    (p) => p.role !== 'GK',
   );
-  ball.owner = null;
-  ball.receiver = null;
-  ball.isShot = false;
-  ball.vx = pokeDirection.x * 310;
-  ball.vy = pokeDirection.y * 310;
-  ball.vz = 40;
-  ball.lastTouchTeam = tackler.team;
-  carrier.stumbleTimer = 0.35;
-  match.stats[tackler.team].tackles += 1;
-  setCommentary(match, `${tackler.name} wins it back for ${TEAMS[tackler.team].name}!`);
-  playTackleSound();
-  spawnGrassPuff(match, ball.x, ball.y, 7);
+  match.controlledPlayer = nearest;
+}
+
+export function switchControlledPlayer(match) {
+  if (match.humanTeam < 0) return;
+  const sorted = playersSortedByDistance(
+    teamPlayers(match, match.humanTeam),
+    match.ball.x, match.ball.y,
+    (p) => p.role !== 'GK',
+  );
+  const index = sorted.indexOf(match.controlledPlayer);
+  match.controlledPlayer = sorted[(index + 1) % sorted.length] || sorted[0];
+}
+
+export function passBall(match, player, through, targetHint) {
+  const ball = match.ball;
+  if (ball.owner !== player) return false;
+  const aim = normalizeVector(match.attackDirection[player.team], 0);
+  const target = targetHint || bestPassTarget(match, player, aim.x, aim.y, through);
+  if (!target) return false;
+  let targetX = target.x;
+  let targetY = target.y;
+  const distance = distanceBetween(player.x, player.y, targetX, targetY);
+  if (through) {
+    const runDirection = normalizeVector(target.vx + match.attackDirection[player.team] * 60, target.vy);
+    targetX = clampValue(target.x + runDirection.x * 86, PITCH_LEFT + 16, PITCH_RIGHT - 16);
+    targetY = clampValue(target.y + runDirection.y * 86, PITCH_TOP + 16, PITCH_BOTTOM - 16);
+  } else {
+    const leadTime = distance / 520;
+    targetX += target.vx * leadTime * 0.8;
+    targetY += target.vy * leadTime * 0.8;
+  }
+  if (player.team !== match.humanTeam && match.rng.chance(match.difficulty.passError)) {
+    targetX += match.rng.between(-46, 46);
+    targetY += match.rng.between(-46, 46);
+  }
+  const speed = through ? 480 : clampValue(320 + distance * 0.6, 340, 650);
+  kickBallToward(ball, player, targetX, targetY, speed, through ? 6 : 0);
+  ball.passFrom = player;
+  ball.passTarget = target;
+  ball.shotInFlight = false;
+  pushEvent(match, 'kick', 0.4);
   return true;
 }
 
-function setupSetpiece(match, kind, team, x, y) {
-  const spotX = clampValue(x, PITCH_LEFT + 8, PITCH_RIGHT - 8);
-  const spotY = clampValue(y, PITCH_TOP + 8, PITCH_BOTTOM - 8);
-  placeBallAt(match.ball, spotX, spotY);
-  match.ball.lastTouchTeam = 1 - team;
-  let taker;
-  if (kind === 'goalkick') {
-    taker = match.players[team * 7];
-    placeBallAt(match.ball, spotX, spotY);
-  } else if (kind === 'corner') {
-    taker = match.players[team * 7 + 3];
-  } else {
-    taker = nearestPlayerToPoint(match.players, spotX, spotY, team, true);
+export function shootBall(match, player, charge) {
+  const ball = match.ball;
+  if (ball.owner !== player) return false;
+  const goalX = attackingGoalX(match.attackDirection[player.team]);
+  const keeper = teamPlayers(match, opponentTeam(player.team))[0];
+  const farCornerY = CENTER_Y + (keeper.y < CENTER_Y ? GOAL_HALF_HEIGHT - 14 : -(GOAL_HALF_HEIGHT - 14));
+  let targetX = goalX;
+  let targetY = farCornerY;
+  if (player.team !== match.humanTeam) {
+    targetY += match.rng.between(-match.difficulty.shotError, match.difficulty.shotError);
   }
-  if (kind === 'corner') recordCornerAwardedForTeam(match, team);
-  match.setpiece = { kind, team, x: spotX, y: spotY, timer: 1.15, taker };
-  match.state = 'setpiece';
-  match.stateTimer = 1.15;
-  match.charge.active = false;
-  const labels = { throwin: 'THROW-IN', corner: 'CORNER', goalkick: 'GOAL KICK', freekick: 'FOUL — FREE KICK' };
-  setBanner(match, labels[kind], TEAMS[team].name, 1.15);
-  match.passLane = null;
-  const spoken = { throwin: 'Throw-in', corner: 'Corner', goalkick: 'Goal kick', freekick: 'Free kick after the foul' };
-  setCommentary(match, `${spoken[kind]} to ${TEAMS[team].name}.`);
+  if (player.aimOverride) {
+    targetX = player.x + player.aimOverride.x * 400;
+    targetY = player.y + player.aimOverride.y * 400;
+    player.aimOverride = null;
+  }
+  const staminaFactor = 0.75 + staminaSpeedFactor(player) * 0.25;
+  let speed = (400 + 540 * charge) * staminaFactor;
+  let lift = 26 + charge * 235;
+  const volley = ball.z > 12;
+  if (volley) {
+    speed *= 1.22;
+    lift *= 0.66;
+  }
+  kickBallToward(ball, player, targetX, targetY, speed, lift);
+  ball.shotInFlight = true;
+  ball.shotBy = player;
+  ball.shotCounted = false;
+  ball.saveAttempted = false;
+  ball.passFrom = null;
+  ball.passTarget = null;
+  player.shotsTaken += 1;
+  match.stats[player.team].shots += 1;
+  match.lastScorer = player;
+  spawnGrassParticles(match, player.x, player.y, 7);
+  pushEvent(match, 'kick', 0.6 + charge * 0.4);
+  setCommentary(match, volley ? `${player.name} meets it on the volley!` : `${player.name} lets fly!`);
+  return true;
 }
 
-function executeSetpiece(match) {
-  const piece = match.setpiece;
+export function tackleAttempt(match, player) {
   const ball = match.ball;
-  const taker = piece.taker;
-  match.setpiece = null;
-  if (piece.kind === 'throwin' || piece.kind === 'freekick') {
-    if (piece.team === match.playerTeam && !match.demoMode) {
-      giveBallToPlayer(ball, taker);
-      match.controlled = taker;
-      match.state = 'play';
-      return;
-    }
-    if (piece.kind === 'freekick' && distanceBetween(ball.x, ball.y, attackingGoalX(match, piece.team), PITCH_CENTER_Y) < 310) {
-      showSetPieceArcTowardLandingSpot(match, ball.x, ball.y, attackingGoalX(match, piece.team), PITCH_CENTER_Y, 'FREE KICK');
-      executeShoot(match, taker, attackingGoalX(match, piece.team), PITCH_CENTER_Y + match.rng.randomBetween(-30, 30), 0.72);
-      match.state = 'play';
-      return;
-    }
-    const choice = choosePassReceiver(match, taker, { x: match.attackDir[piece.team], y: 0 }, false);
-    if (choice) executePass(match, taker, choice, false);
-    match.state = 'play';
-    return;
+  const carrier = ball.owner;
+  if (!carrier || carrier.team === player.team) return false;
+  if (player.kickCooldown > 0) return false;
+  player.kickCooldown = 0.7;
+  drainStamina(player, 6);
+  const distance = distanceBetween(player.x, player.y, carrier.x, carrier.y);
+  const lunging = normalizeVector(carrier.x - player.x, carrier.y - player.y);
+  player.facingX = lunging.x;
+  player.facingY = lunging.y;
+  spawnGrassParticles(match, player.x, player.y, 5);
+  pushEvent(match, 'tackle');
+  if (distance > 50) {
+    player.stumbleTimer = 0.45;
+    return false;
   }
-  if (piece.kind === 'corner') {
-    if (piece.team === match.playerTeam && !match.demoMode) {
-      giveBallToPlayer(ball, taker);
-      match.controlled = taker;
-      match.state = 'play';
-      return;
-    }
-    const goalX = attackingGoalX(match, piece.team);
-    const targetX = goalX - match.attackDir[piece.team] * 105;
-    const targetY = PITCH_CENTER_Y + match.rng.randomBetween(-46, 46);
-    kickBallToward(ball, taker, targetX, targetY, 480, 250);
-    showSetPieceArcTowardLandingSpot(match, ball.x, ball.y, targetX, targetY, 'CORNER');
-    ball.receiver = nearestPlayerToPoint(match.players, targetX, targetY, piece.team, true);
-    ball.passFromTeam = piece.team;
-    ball.passer = taker;
-    ball.isShot = false;
-    match.stats[piece.team].passAttempts += 1;
-    playKickSound(0.6);
-    match.state = 'play';
-    return;
+  const fromBehind = carrier.facingX * lunging.x + carrier.facingY * lunging.y > 0.25;
+  const successChance = clampValue(0.66 - distance * 0.007 + staminaSpeedFactor(player) * 0.08, 0.25, 0.85);
+  if (match.rng.chance(successChance)) {
+    ball.owner = null;
+    ball.vx = lunging.x * 250 + carrier.vx * 0.2;
+    ball.vy = lunging.y * 250 + carrier.vy * 0.2;
+    ball.vz = 30;
+    ball.z = 2;
+    ball.lastTouchTeam = player.team;
+    ball.passFrom = null;
+    ball.passTarget = null;
+    player.tacklesWon += 1;
+    match.stats[player.team].tackles += 1;
+    setCommentary(match, `${player.name} wins it back with a clean tackle.`);
+    return true;
   }
-  const choice = choosePassReceiver(match, taker, { x: match.attackDir[piece.team], y: 0 }, false)
-    || { receiver: match.players[piece.team * 7 + 3], targetX: match.players[piece.team * 7 + 3].x, targetY: match.players[piece.team * 7 + 3].y };
-  kickBallToward(ball, taker, choice.targetX, choice.targetY, 545, 235);
-  ball.receiver = choice.receiver;
-  ball.passFromTeam = piece.team;
-  ball.passer = taker;
-  ball.isShot = false;
-  match.stats[piece.team].passAttempts += 1;
-  playKickSound(0.7);
+  player.stumbleTimer = 0.55;
+  if (fromBehind && match.rng.chance(0.5)) {
+    awardFreeKick(match, carrier.team, carrier.x, carrier.y, player);
+  }
+  return false;
+}
+
+function awardFreeKick(match, teamId, x, y, fouler) {
+  match.state = 'setpiece';
+  match.stateTimer = 1.0;
+  match.pendingSetPiece = { kind: 'freekick', team: teamId, x, y };
+  placeBallAt(match.ball, x, y);
+  match.ball.lastTouchTeam = teamId;
+  showBanner(match, 'FOUL', `Free kick to ${TEAMS[teamId].name}`, 1.6);
+  setCommentary(match, fouler ? `Foul by ${fouler.name} — free kick ${TEAMS[teamId].code}.` : 'Free kick.');
+  pushEvent(match, 'whistle');
+}
+
+function awardThrowIn(match, teamId, x, y) {
+  match.state = 'setpiece';
+  match.stateTimer = 0.85;
+  match.pendingSetPiece = { kind: 'throw', team: teamId, x, y };
+  placeBallAt(match.ball, x, y);
+  match.ball.lastTouchTeam = teamId;
+  showBanner(match, 'THROW-IN', `${TEAMS[teamId].name} ball`, 1.2);
+}
+
+function awardCorner(match, teamId, sideX, y) {
+  match.state = 'setpiece';
+  match.stateTimer = 1.15;
+  const cornerY = y < CENTER_Y ? PITCH_TOP + 10 : PITCH_BOTTOM - 10;
+  match.pendingSetPiece = { kind: 'corner', team: teamId, x: sideX, y: cornerY };
+  placeBallAt(match.ball, sideX, cornerY);
+  match.ball.lastTouchTeam = teamId;
+  match.stats[teamId].corners += 1;
+  showBanner(match, 'CORNER', `${TEAMS[teamId].name} to swing it in`, 1.4);
+  setCommentary(match, `Corner to ${TEAMS[teamId].code} — bodies in the box.`);
+}
+
+function awardGoalKick(match, teamId) {
+  const keeper = teamPlayers(match, teamId)[0];
+  const goalX = attackingGoalX(-match.attackDirection[teamId]);
+  placeBallAt(match.ball, goalX + match.attackDirection[teamId] * 40, CENTER_Y);
+  giveBallToPlayer(match.ball, keeper);
+  keeper.x = match.ball.x;
+  keeper.y = CENTER_Y;
+  keeper.holdTimer = 0.4;
+  showBanner(match, 'GOAL KICK', `${TEAMS[teamId].name} restart`, 1.1);
   match.state = 'play';
 }
 
-function registerGoal(match, scoringTeam, side) {
+function executeSetPiece(match) {
+  const piece = match.pendingSetPiece;
+  match.pendingSetPiece = null;
+  match.state = 'play';
+  if (!piece) return;
+  const team = teamPlayers(match, piece.team);
+  if (piece.kind === 'throw') {
+    const thrower = nearestPlayerTo(team, piece.x, piece.y, (p) => p.role !== 'GK');
+    const receiver = nearestPlayerTo(team, piece.x, piece.y, (p) => p !== thrower && p.role !== 'GK');
+    thrower.x = piece.x;
+    thrower.y = piece.y;
+    giveBallToPlayer(match.ball, thrower);
+    if (receiver) passBall(match, thrower, false, receiver);
+  } else if (piece.kind === 'corner') {
+    const taker = nearestPlayerTo(team, piece.x, piece.y, (p) => p.role !== 'GK');
+    taker.x = piece.x;
+    taker.y = piece.y;
+    giveBallToPlayer(match.ball, taker);
+    const goalX = attackingGoalX(match.attackDirection[piece.team]);
+    const spotX = goalX - match.attackDirection[piece.team] * 96;
+    const spotY = CENTER_Y + match.rng.between(-46, 46);
+    kickBallToward(match.ball, taker, spotX, spotY, 430, 205);
+    match.ball.passFrom = taker;
+    match.ball.passTarget = null;
+    for (const player of match.players) {
+      if (Math.abs(player.x - goalX) < 190 && Math.abs(player.y - CENTER_Y) < 180) {
+        player.jumpTimer = 0.9;
+      }
+    }
+    setCommentary(match, 'The corner is swung in — heads up!');
+  } else if (piece.kind === 'freekick') {
+    const taker = nearestPlayerTo(team, piece.x, piece.y, (p) => p.role !== 'GK');
+    taker.x = piece.x;
+    taker.y = piece.y;
+    giveBallToPlayer(match.ball, taker);
+    const goalX = attackingGoalX(match.attackDirection[piece.team]);
+    if (distanceBetween(piece.x, piece.y, goalX, CENTER_Y) < 320) {
+      shootBall(match, taker, 0.72);
+    } else {
+      const target = bestPassTarget(match, taker, match.attackDirection[piece.team], 0, false);
+      if (target) passBall(match, taker, false, target);
+    }
+  }
+  refreshControlledPlayer(match);
+}
+
+function onGoalScored(match, scoringTeam) {
   match.score[scoringTeam] += 1;
-  if (!match.ball.countedOnTarget) {
+  const scorer = match.ball.shotBy && match.ball.shotBy.team === scoringTeam
+    ? match.ball.shotBy
+    : nearestPlayerTo(teamPlayers(match, scoringTeam), match.ball.x, match.ball.y);
+  if (scorer) scorer.goals += 1;
+  if (match.ball.shotInFlight && !match.ball.shotCounted) {
     match.stats[scoringTeam].onTarget += 1;
-    match.ball.countedOnTarget = true;
+    match.ball.shotCounted = true;
   }
-  const scorer = match.ball.scorer || nearestPlayerToPoint(match.players, match.ball.x, match.ball.y, scoringTeam, true);
-  match.goalScorer = scorer;
-  if (scorer) {
-    scorer.celebrateTimer = 2.8;
-    scorer.goals += 1;
-  }
-  match.passLane = null;
-  setCommentary(match, scorer
-    ? `GOAL! ${scorer.name} scores for ${TEAMS[scoringTeam].name} — ${TEAMS[0].short} ${match.score[0]}–${match.score[1]} ${TEAMS[1].short}!`
-    : `GOAL for ${TEAMS[scoringTeam].name}!`);
-  const goalX = side < 0 ? PITCH_LEFT : PITCH_RIGHT;
-  match.ball.x = goalX + side * 13;
-  match.ball.vx *= 0.12;
-  match.ball.vy *= 0.12;
-  match.ball.owner = null;
-  match.ball.isShot = false;
-  match.ball.netPulse = 1;
-  match.ball.netSide = side;
-  match.state = 'goal';
-  match.stateTimer = 2.8;
+  match.netBulge = 1;
+  match.netSide = match.attackDirection[scoringTeam] > 0 ? 1 : 0;
   match.crowdExcitement = 1;
-  setBanner(match, 'GOAL!', scorer ? `${scorer.name} scores for ${TEAMS[scoringTeam].name}` : TEAMS[scoringTeam].name, 2.8);
-  spawnConfetti(match, goalX, PITCH_CENTER_Y, 46);
-  spawnConfetti(match, PITCH_CENTER_X, PITCH_CENTER_Y - 120, 26);
-  playGoalSound();
-  match.kickoffTeam = 1 - scoringTeam;
+  match.state = 'goal';
+  match.stateTimer = 2.9;
+  match.goalTeam = scoringTeam;
+  showBanner(match, 'GOAL!', `${TEAMS[scoringTeam].name} — ${match.score[0]}–${match.score[1]}`, 2.6);
+  setCommentary(match, scorer ? `${scorer.name} scores for ${TEAMS[scoringTeam].code}!` : `Goal for ${TEAMS[scoringTeam].code}!`);
+  pushEvent(match, 'goal');
+  pushEvent(match, 'whistle');
+  spawnConfetti(match);
+  if (scorer) scorer.celebrateTimer = 2.9;
+  for (const player of teamPlayers(match, scoringTeam)) {
+    if (player !== scorer) player.celebrateTimer = 2.2;
+  }
 }
 
-function handleBallOutOfPlay(match) {
-  const ball = match.ball;
-  const crossed = checkBallCrossedGoalLine(ball, match.attackDir);
-  if (crossed && crossed.goalForTeam !== undefined) {
-    registerGoal(match, crossed.goalForTeam, crossed.side);
-    return true;
+function enterHalftime(match) {
+  match.half = 2;
+  match.attackDirection = [-match.attackDirection[0], -match.attackDirection[1]];
+  for (const player of match.players) {
+    player.stamina = clampValue(player.stamina + 38, 0, 100);
   }
-  const out = checkBallOutOfBounds(ball);
-  if (!out && !crossed) return false;
-  const side = out ? out.side : crossed.side;
-  if (out && out.kind === 'throwin') {
-    const team = 1 - ball.lastTouchTeam;
-    const spotY = side < 0 ? PITCH_TOP + 4 : PITCH_BOTTOM - 4;
-    setupSetpiece(match, 'throwin', team, ball.x, spotY);
-    return true;
-  }
-  const defendingTeam = side < 0 ? (match.attackDir[0] > 0 ? 0 : 1) : (match.attackDir[0] > 0 ? 1 : 0);
-  const attackingTeam = 1 - defendingTeam;
-  if (crossed && crossed.overBar) {
-    setupSetpiece(match, 'goalkick', defendingTeam, side < 0 ? PITCH_LEFT + 52 : PITCH_RIGHT - 52, PITCH_CENTER_Y);
-    return true;
-  }
-  if (ball.lastTouchTeam === attackingTeam) {
-    setupSetpiece(match, 'goalkick', defendingTeam, side < 0 ? PITCH_LEFT + 52 : PITCH_RIGHT - 52, PITCH_CENTER_Y);
-  } else {
-    const cornerY = ball.y < PITCH_CENTER_Y ? PITCH_TOP + 6 : PITCH_BOTTOM - 6;
-    const cornerX = side < 0 ? PITCH_LEFT + 6 : PITCH_RIGHT - 6;
-    setupSetpiece(match, 'corner', attackingTeam, cornerX, cornerY);
-  }
-  return true;
+  match.state = 'halftime';
+  match.stateTimer = 2.4;
+  showBanner(match, 'HALF TIME', `${TEAMS[0].code} ${match.score[0]}–${match.score[1]} ${TEAMS[1].code} — teams change ends`, 2.4);
+  setCommentary(match, 'Half time — the teams change ends.');
+  pushEvent(match, 'whistle', true);
+  placeBallAt(match.ball, CENTER_X, CENTER_Y);
 }
 
-function resolveKeeperSave(match, keeper) {
-  const ball = match.ball;
-  if (!ball.isShot || ball.shotTeam === keeper.team) return false;
-  const dx = ball.x - keeper.x;
-  const dy = ball.y - keeper.y;
-  const reachX = 34;
-  const reachY = 40 * match.difficulty.keeperReach;
-  if (Math.abs(dx) > reachX || Math.abs(dy) > reachY || ball.z > 44) return false;
-  if (!ball.countedOnTarget) {
-    match.stats[ball.shotTeam].onTarget += 1;
-    ball.countedOnTarget = true;
+export function computePlayerOfMatch(match) {
+  let best = null;
+  let bestScore = -Infinity;
+  for (const player of match.players) {
+    const score = player.goals * 3 + player.shotsTaken * 0.4 + player.tacklesWon * 0.55 + player.passesMade * 0.06;
+    if (score > bestScore) {
+      bestScore = score;
+      best = player;
+    }
   }
-  ball.isShot = false;
-  match.stats[keeper.team].saves += 1;
-  playSaveSound();
-  match.crowdExcitement = Math.max(match.crowdExcitement, 0.55);
-  if (ballSpeed(ball) < 440) {
-    giveBallToPlayer(ball, keeper);
-    keeper.holdTimer = 0;
-    setBanner(match, 'SAVED!', `${keeper.name} holds it`, 1.1);
-    setCommentary(match, `${keeper.name} keeps it out — held safely!`);
-  } else {
-    const outward = match.attackDir[keeper.team];
-    ball.owner = null;
-    ball.vx = outward * match.rng.randomBetween(120, 220);
-    ball.vy = (dy >= 0 ? 1 : -1) * match.rng.randomBetween(180, 300);
-    ball.vz = 150;
-    ball.lastTouchTeam = keeper.team;
-    ball.receiver = null;
-    setBanner(match, 'SAVED!', `${keeper.name} parries it away`, 1.1);
-    setCommentary(match, `Parried away by ${keeper.name} — what a stop!`);
-  }
-  return true;
+  if (!best) return '';
+  const parts = [];
+  if (best.goals > 0) parts.push(`${best.goals} goal${best.goals > 1 ? 's' : ''}`);
+  if (best.tacklesWon > 0) parts.push(`${best.tacklesWon} tackles`);
+  if (parts.length === 0) parts.push(`${best.shotsTaken} shots`);
+  return `${best.name} (${TEAMS[best.team].code}) — ${parts.join(', ')}`;
 }
 
-function updateKeeperDive(match, keeper, dt) {
+function enterFulltime(match) {
+  match.state = 'fulltime';
+  match.clockSeconds = 5400;
+  match.playerOfMatch = computePlayerOfMatch(match);
+  const winner = match.score[0] === match.score[1] ? 'Honours even' : `${TEAMS[match.score[0] > match.score[1] ? 0 : 1].name} win`;
+  showBanner(match, 'FULL TIME', winner, 3);
+  setCommentary(match, `Full time: ${TEAMS[0].code} ${match.score[0]}–${match.score[1]} ${TEAMS[1].code}.`);
+  pushEvent(match, 'whistle', true);
+  match.crowdExcitement = 0.9;
+}
+
+export function spawnGrassParticles(match, x, y, count) {
+  for (let i = 0; i < count; i++) {
+    match.particles.push({
+      x, y,
+      vx: match.rng.between(-46, 46),
+      vy: match.rng.between(-46, 46),
+      life: match.rng.between(0.25, 0.55),
+      maxLife: 0.55,
+      color: '#7fae5a',
+      size: match.rng.between(1.5, 3),
+    });
+  }
+}
+
+function spawnConfetti(match) {
+  const colors = ['#17b8a6', '#f2a81d', '#f5f0e6', '#e879f9', '#7dd3fc'];
+  for (let i = 0; i < 90; i++) {
+    match.confetti.push({
+      x: match.rng.between(PITCH_LEFT, PITCH_RIGHT),
+      y: match.rng.between(PITCH_TOP - 30, PITCH_TOP + 40),
+      vx: match.rng.between(-24, 24),
+      vy: match.rng.between(28, 74),
+      life: match.rng.between(1.6, 3.2),
+      color: colors[i % colors.length],
+      size: match.rng.between(3, 5.5),
+      spin: match.rng.between(0, 6.28),
+    });
+  }
+}
+
+function updateVisuals(match, dt) {
+  for (const particle of match.particles) {
+    particle.x += particle.vx * dt;
+    particle.y += particle.vy * dt;
+    particle.life -= dt;
+  }
+  match.particles = match.particles.filter((p) => p.life > 0);
+  for (const piece of match.confetti) {
+    piece.x += piece.vx * dt + Math.sin(match.time * 3 + piece.spin) * 14 * dt;
+    piece.y += piece.vy * dt;
+    piece.spin += dt * 4;
+    piece.life -= dt;
+  }
+  match.confetti = match.confetti.filter((p) => p.life > 0);
+  match.netBulge = Math.max(0, match.netBulge - dt * 0.7);
+  if (match.banner.timer > 0) match.banner.timer -= dt;
+  if (match.commentary.timer > 0) match.commentary.timer -= dt;
+  const danger = match.ball.owner && Math.abs(match.ball.x - attackingGoalX(match.attackDirection[match.ball.owner.team])) < 260 ? 0.55 : 0.3;
+  const target = match.state === 'goal' || match.state === 'fulltime' ? 1 : danger;
+  match.crowdExcitement += (target - match.crowdExcitement) * clampValue(dt * 1.6, 0, 1);
+}
+
+function resolveBallContacts(match) {
   const ball = match.ball;
-  if (keeper.diveTimer > 0) {
-    keeper.diveTimer -= dt;
-    movePlayerToward(keeper, keeper.diveX, keeper.diveY, 2.25, dt);
+  if (ball.owner) return;
+  const speed = ballSpeed(ball);
+
+  // Keeper save: judged as the shot reaches the keeper's plane.
+  if (ball.shotInFlight && !ball.saveAttempted) {
+    const defendingTeam = opponentTeam(ball.shotBy.team);
+    const keeper = teamPlayers(match, defendingTeam)[0];
+    const goalX = attackingGoalX(match.attackDirection[ball.shotBy.team]);
+    const reachedKeeper = Math.abs(ball.x - keeper.x) < 26 && Math.sign(ball.vx) === Math.sign(goalX - ball.x);
+    if (reachedKeeper || Math.abs(ball.x - goalX) < 30) {
+      ball.saveAttempted = true;
+      const timeToLine = Math.abs((goalX - ball.x) / (ball.vx || 1));
+      const crossY = ball.y + ball.vy * timeToLine;
+      const onTarget = Math.abs(crossY - CENTER_Y) < GOAL_HALF_HEIGHT && ball.z < 40;
+      if (onTarget) {
+        const reach = defendingTeam === match.humanTeam ? 56 : match.difficulty.keeperReach;
+        const placement = Math.abs(crossY - keeper.y);
+        if (placement < reach + 16) {
+          const saveChance = clampValue(
+            (defendingTeam === match.humanTeam ? 0.62 : match.difficulty.keeperSave) - (speed - 520) * 0.00035 - placement * 0.002,
+            0.08, 0.92,
+          );
+          keeper.diveTimer = 0.55;
+          keeper.diveDirectionY = crossY >= keeper.y ? 1 : -1;
+          if (match.rng.chance(saveChance)) {
+            match.stats[ball.shotBy.team].onTarget += 1;
+            ball.shotCounted = true;
+            ball.shotInFlight = false;
+            if (match.rng.chance(0.42)) {
+              giveBallToPlayer(ball, keeper);
+              setCommentary(match, `Held by ${keeper.name}!`);
+            } else {
+              const inward = match.attackDirection[defendingTeam];
+              ball.vx = inward * 250;
+              ball.vy = (crossY >= keeper.y ? 1 : -1) * 235;
+              ball.vz = 130;
+              ball.z = 6;
+              ball.lastTouchTeam = defendingTeam;
+              setCommentary(match, `What a save by ${keeper.name}!`);
+            }
+            pushEvent(match, 'save');
+            return;
+          }
+        }
+      }
+    }
+  }
+
+  for (const player of match.players) {
+    if (player.kickCooldown > 0) continue;
+    const distance = distanceBetween(player.x, player.y, ball.x, ball.y);
+    if (distance > 17 || ball.z > 30) continue;
+    if (ball.shotInFlight && player.role !== 'GK' && speed > 380) {
+      // A defender throws a block in: the shot deflects away.
+      const normal = normalizeVector(ball.x - player.x, ball.y - player.y);
+      ball.vx = normal.x * speed * 0.34 + player.vx * 0.2;
+      ball.vy = normal.y * speed * 0.34 + player.vy * 0.2;
+      ball.vz = 90;
+      ball.z = 4;
+      ball.lastTouchTeam = player.team;
+      ball.shotInFlight = false;
+      setCommentary(match, `Blocked by ${player.name}!`);
+      return;
+    }
+    if (speed > 330 && ball.passTarget !== player) {
+      const normal = normalizeVector(ball.x - player.x, ball.y - player.y);
+      ball.vx = normal.x * speed * 0.3;
+      ball.vy = normal.y * speed * 0.3;
+      ball.vz = Math.max(ball.vz, 40);
+      ball.lastTouchTeam = player.team;
+      ball.passTarget = null;
+      return;
+    }
+    const fromTeammate = ball.passFrom && ball.passFrom.team === player.team && ball.passFrom !== player;
+    giveBallToPlayer(ball, player);
+    if (fromTeammate) {
+      ball.passFrom.passesMade += 1;
+      match.stats[player.team].passes += 1;
+    }
+    ball.passFrom = null;
+    ball.passTarget = null;
+    refreshControlledPlayer(match);
     return;
   }
-  if (!ball.isShot || ball.shotTeam === keeper.team) return;
-  const goalX = keeper.team === 0 ? (match.attackDir[0] > 0 ? PITCH_LEFT : PITCH_RIGHT) : (match.attackDir[1] > 0 ? PITCH_LEFT : PITCH_RIGHT);
-  const crossingY = predictBallCrossingY(ball, goalX);
-  if (crossingY === null) return;
-  if (Math.abs(crossingY - PITCH_CENTER_Y) > GOAL_MOUTH_HALF + 34) return;
-  keeper.reactionTimer = (keeper.reactionTimer || 0) + dt;
-  const reactionNeeded = keeper.team === match.playerTeam && !match.demoMode ? 0.16 : match.difficulty.keeperReaction;
-  if (keeper.reactionTimer < reactionNeeded) return;
-  const timeToLine = Math.abs((goalX - ball.x) / ball.vx);
-  if (timeToLine > 0.62) return;
-  keeper.diveTimer = 0.5;
-  keeper.diveX = goalX + match.attackDir[keeper.team] * 12;
-  keeper.diveY = clampValue(crossingY, PITCH_CENTER_Y - GOAL_MOUTH_HALF - 20, PITCH_CENTER_Y + GOAL_MOUTH_HALF + 20);
-  keeper.facingX = match.attackDir[keeper.team];
-  keeper.facingY = keeper.diveY > keeper.y ? 0.6 : -0.6;
 }
 
-function updateKeeperHoldingBall(match, keeper, dt) {
-  if (match.ball.owner !== keeper) return;
-  keeper.holdTimer = (keeper.holdTimer || 0) + dt;
-  if (keeper.holdTimer < 0.9) return;
-  keeper.holdTimer = 0;
-  const choice = choosePassReceiver(match, keeper, { x: match.attackDir[keeper.team], y: 0 }, false)
-    || { receiver: match.players[keeper.team * 7 + 3], targetX: match.players[keeper.team * 7 + 3].x, targetY: match.players[keeper.team * 7 + 3].y };
-  kickBallToward(match.ball, keeper, choice.targetX, choice.targetY, 540, 230);
-  match.ball.receiver = choice.receiver;
-  match.ball.passFromTeam = keeper.team;
-  match.ball.passer = keeper;
-  match.stats[keeper.team].passAttempts += 1;
-  match.ball.isShot = false;
-  playKickSound(0.65);
-}
-
-function cycleControlledPlayer(match) {
+function resolveOutOfBounds(match) {
   const ball = match.ball;
-  const candidates = match.players
-    .filter((player) => player.team === 0 && player.role !== 'GK')
-    .sort((a, b) => distanceBetween(a.x, a.y, ball.x, ball.y) - distanceBetween(b.x, b.y, ball.x, ball.y));
-  const index = candidates.indexOf(match.controlled);
-  match.controlled = candidates[(index + 1) % candidates.length] || candidates[0];
+  const goalSide = ballIsGoal(ball);
+  if (goalSide) {
+    const scoringTeam = match.attackDirection[0] === (goalSide === 'right' ? 1 : -1) ? 0 : 1;
+    onGoalScored(match, scoringTeam);
+    return;
+  }
+  if (ball.y < PITCH_TOP - 4 || ball.y > PITCH_BOTTOM + 4) {
+    const teamId = opponentTeam(ball.lastTouchTeam);
+    const x = clampValue(ball.x, PITCH_LEFT + 20, PITCH_RIGHT - 20);
+    const y = ball.y < CENTER_Y ? PITCH_TOP + 4 : PITCH_BOTTOM - 4;
+    awardThrowIn(match, teamId, x, y);
+    return;
+  }
+  const crossed = ballCrossedGoalLine(ball);
+  if (crossed) {
+    if (ball.shotInFlight && !ball.shotCounted && Math.abs(ball.y - CENTER_Y) < GOAL_HALF_HEIGHT + 26) {
+      pushEvent(match, 'gasp');
+      setCommentary(match, 'Just wide of the post!');
+    }
+    ball.shotInFlight = false;
+    const defendingTeam = match.attackDirection[0] === (crossed === 'right' ? 1 : -1) ? 1 : 0;
+    const attackingTeam = opponentTeam(defendingTeam);
+    if (ball.lastTouchTeam === defendingTeam) {
+      const sideX = crossed === 'right' ? PITCH_RIGHT - 8 : PITCH_LEFT + 8;
+      awardCorner(match, attackingTeam, sideX, ball.y);
+    } else {
+      awardGoalKick(match, defendingTeam);
+    }
+  }
 }
 
-function updateControlledPlayer(match, input, dt) {
-  const controlled = match.controlled;
+function separateOverlappingPlayers(match) {
+  for (let i = 0; i < match.players.length; i++) {
+    for (let j = i + 1; j < match.players.length; j++) {
+      const a = match.players[i];
+      const b = match.players[j];
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const distance = Math.sqrt(dx * dx + dy * dy);
+      if (distance > 0.01 && distance < 15) {
+        const push = (15 - distance) / 2;
+        const unit = normalizeVector(dx, dy);
+        a.x -= unit.x * push;
+        a.y -= unit.y * push;
+        b.x += unit.x * push;
+        b.y += unit.y * push;
+      }
+    }
+  }
+}
+
+function integratePlayers(match, dt) {
+  for (const player of match.players) {
+    const speedScale = player.intentSprint ? 1.18 : (player.intentSpeed || 1);
+    const speed = movePlayerToward(player, player.intentX, player.intentY, speedScale, dt);
+    if (player.intentSprint && speed > 150) {
+      drainStamina(player, dt * 13);
+      if (match.rng.chance(dt * 6)) spawnGrassParticles(match, player.x, player.y + 8, 1);
+    } else {
+      recoverStamina(player, dt, speed);
+    }
+    player.kickCooldown = Math.max(0, player.kickCooldown - dt);
+    player.stumbleTimer = Math.max(0, player.stumbleTimer - dt);
+    player.diveTimer = Math.max(0, player.diveTimer - dt);
+    player.jumpTimer = Math.max(0, player.jumpTimer - dt);
+    player.celebrateTimer = Math.max(0, player.celebrateTimer - dt);
+  }
+  separateOverlappingPlayers(match);
+}
+
+function updateHumanControl(match, input, dt) {
+  if (!input || match.humanTeam < 0) return;
+  const controlled = match.controlledPlayer;
   if (!controlled) return;
-  const ball = match.ball;
-  if (input.wasPressed('switchPlayer')) cycleControlledPlayer(match);
-  const shootHeld = input.isHeld('shoot') || input.state.mouseDownRight;
-  const passPressed = input.wasPressed('pass') || (input.state.mouseDownLeft && !match.prevMouseLeft);
-  match.prevMouseLeft = input.state.mouseDownLeft;
-  match.prevMouseRight = input.state.mouseDownRight;
-
-  if (controlled.stumbleTimer > 0) return;
-  const beforeX = controlled.x;
-  const beforeY = controlled.y;
-  movePlayerWithInput(controlled, input.state.moveX, input.state.moveY, input.isHeld('sprint'), dt);
-  if (match.charge.active) {
-    controlled.x = beforeX + (controlled.x - beforeX) * 0.55;
-    controlled.y = beforeY + (controlled.y - beforeY) * 0.55;
+  const move = input.readMoveVector();
+  const sprinting = input.isActionHeld('sprint') && controlled.stamina > 4;
+  if (move.active) {
+    controlled.intentX = controlled.x + move.x * 120;
+    controlled.intentY = controlled.y + move.y * 120;
+    controlled.intentSprint = sprinting;
+    controlled.facingX = move.x;
+    controlled.facingY = move.y;
+  } else {
+    controlled.intentX = controlled.x;
+    controlled.intentY = controlled.y;
+    controlled.intentSprint = false;
   }
 
-  if (ball.owner === controlled) {
-    if (passPressed) executePlayerPass(match, input, false);
-    else if (input.wasPressed('through')) executePlayerPass(match, input, true);
-    if (shootHeld) {
+  if (input.wasActionPressed('switchPlayer')) switchControlledPlayer(match);
+
+  const hasBall = match.ball.owner === controlled;
+  if (hasBall) {
+    if (input.wasActionPressed('pass')) {
+      const aim = input.aimDirectionFor(controlled);
+      const target = bestPassTarget(match, controlled, aim.x, aim.y, false)
+        || nearestPlayerTo(teamPlayers(match, controlled.team), controlled.x + aim.x * 160, controlled.y + aim.y * 160, (p) => p !== controlled && p.role !== 'GK');
+      if (target) passBall(match, controlled, false, target);
+    }
+    if (input.wasActionPressed('through')) {
+      const aim = input.aimDirectionFor(controlled);
+      const target = bestPassTarget(match, controlled, aim.x, aim.y, true);
+      if (target) passBall(match, controlled, true, target);
+    }
+    if (input.isActionHeld('shoot')) {
       match.charge.active = true;
-      match.charge.power = clampValue(match.charge.power + dt / 0.85, 0, 1);
-      match.chargeAim = input.aimDirectionFrom(match.ball.x, match.ball.y, controlled.facingX, controlled.facingY);
-    } else if (match.charge.active) {
-      const power = match.charge.power;
+      match.charge.player = controlled;
+      match.charge.value = clampValue(match.charge.value + dt / 0.95, 0, 1);
+      const aim = input.aimDirectionFor(controlled);
+      controlled.facingX = aim.x;
+      controlled.facingY = aim.y;
+      controlled.aimOverride = aim;
+      controlled.intentX = controlled.x;
+      controlled.intentY = controlled.y;
+      controlled.intentSprint = false;
+    } else if (match.charge.active && match.charge.player === controlled) {
+      shootBall(match, controlled, Math.max(match.charge.value, 0.18));
       match.charge.active = false;
-      match.charge.power = 0;
-      executePlayerShoot(match, input, Math.max(power, 0.18));
+      match.charge.value = 0;
     }
   } else {
     match.charge.active = false;
-    match.charge.power = 0;
-    if (input.wasPressed('tackle')) startTackle(match, controlled, false);
-  }
-  match.teamPress = input.isHeld('tackle') && ball.owner !== null && ball.owner.team !== 0;
-}
-
-function updateAiPlayers(match, dt) {
-  const orderedPlayers = match.stepCount % 2 === 0 ? match.players : [...match.players].reverse();
-  for (const player of orderedPlayers) {
-    if (!match.demoMode && player === match.controlled) continue;
-    if (player.stumbleTimer > 0) continue;
-    if (player.role === 'GK') {
-      updateKeeperDive(match, player, dt);
-      if (player.diveTimer > 0) continue;
-      updateKeeperHoldingBall(match, player, dt);
-      if (match.ball.owner === player) continue;
-    }
-    const plan = computeAiMoveTarget(match, player);
-    player.pressingNow = Boolean(plan.pressing);
-    if (plan.action) {
-      const action = plan.action;
-      if (action.type === 'pass') {
-        executePass(match, player, action, action.through);
-      } else if (action.type === 'shoot') {
-        executeShoot(match, player, action.targetX, action.targetY, action.charge);
-      } else {
-        movePlayerToward(player, action.targetX, action.targetY, plan.speedScale * (player.stamina > 20 ? 1.04 : 0.9), dt);
-        player.sprinting = player.stamina > 35 && match.rng.randomChance(0.02) ? true : player.sprinting;
-        if (player.speedNow < 120) player.sprinting = false;
+    match.charge.value = 0;
+    if (input.wasActionPressed('tackle')) tackleAttempt(match, controlled);
+    if (input.isActionHeld('tackle') && match.ball.owner && match.ball.owner.team !== match.humanTeam) {
+      // Double press: the nearest teammate sprints in to screen the passing lane.
+      const carrier = match.ball.owner;
+      const partners = playersSortedByDistance(
+        teamPlayers(match, match.humanTeam),
+        carrier.x, carrier.y,
+        (p) => p !== controlled && p.role !== 'GK',
+      );
+      const partner = partners[0];
+      if (partner) {
+        const screenTarget = bestPassTarget(match, carrier, match.attackDirection[carrier.team], 0, false);
+        if (screenTarget) {
+          partner.intentX = (carrier.x + screenTarget.x) / 2;
+          partner.intentY = (carrier.y + screenTarget.y) / 2;
+        } else {
+          partner.intentX = carrier.x;
+          partner.intentY = carrier.y;
+        }
+        partner.intentSprint = true;
+        drainStamina(partner, dt * 9);
       }
-      continue;
-    }
-    movePlayerToward(player, plan.x, plan.y, plan.speedScale, dt);
-    player.sprinting = Boolean(plan.pressing) && player.stamina > 25;
-    if (plan.wantsTackle) startTackle(match, player, true);
-  }
-}
-
-function updatePlayerTimers(match, dt) {
-  for (const player of match.players) {
-    player.tackleCooldown = Math.max(0, player.tackleCooldown - dt);
-    player.kickCooldown = Math.max(0, player.kickCooldown - dt);
-    player.stumbleTimer = Math.max(0, player.stumbleTimer - dt);
-    player.celebrateTimer = Math.max(0, player.celebrateTimer - dt);
-    if (player.tackleTimer > 0) {
-      player.tackleTimer -= dt;
-      if (!resolveTackleContact(match, player) && player.tackleTimer <= 0 && match.state === 'play') {
-        player.stumbleTimer = Math.max(player.stumbleTimer, 0.4);
-      }
-    }
-    updatePlayerStamina(player, dt, Boolean(player.pressingNow));
-    player.pressingNow = false;
-  }
-}
-
-function updateControlledAssignment(match) {
-  if (match.demoMode) return;
-  const ball = match.ball;
-  if (ball.owner && ball.owner.team === 0) {
-    match.controlled = ball.owner;
-  } else if (ball.owner && ball.owner.team === 1 && match.lastPossessionTeam !== 1) {
-    match.controlled = nearestPlayerToPoint(match.players, ball.x, ball.y, 0, true) || match.controlled;
-  }
-  match.lastPossessionTeam = ball.owner ? ball.owner.team : match.lastPossessionTeam;
-}
-
-function stepBallAndResolve(match, dt) {
-  const ball = match.ball;
-  if (ball.owner) {
-    dribbleBallWithOwner(ball, dt);
-    handleBallOutOfPlay(match);
-    return;
-  }
-  const events = [];
-  stepLooseBall(ball, dt, events);
-  for (const event of events) {
-    if (event.type === 'post') {
-      playPostSound();
-      match.crowdDip = 0.7;
-      match.crowdExcitement = Math.max(match.crowdExcitement, 0.4);
-      if (ball.isShot) ball.isShot = false;
-      setCommentary(match, 'Off the woodwork! So close!');
-    }
-  }
-  for (const keeper of match.players.filter((player) => player.role === 'GK')) {
-    if (resolveKeeperSave(match, keeper)) return;
-  }
-  if (handleBallOutOfPlay(match)) return;
-  const candidates = [...match.players].sort((a, b) => {
-    const aBoost = ball.receiver === a ? -400 : 0;
-    const bBoost = ball.receiver === b ? -400 : 0;
-    return distanceBetween(a.x, a.y, ball.x, ball.y) + aBoost - (distanceBetween(b.x, b.y, ball.x, ball.y) + bBoost);
-  });
-  for (const player of candidates) {
-    if (player.kickCooldown > 0.18 && ball.passer === player) continue;
-    if (player.stumbleTimer > 0) continue;
-    if (trapLooseBall(ball, player)) {
-      if (ball.passFromTeam === player.team && ball.passer && ball.passer !== player) {
-        match.stats[player.team].passes += 1;
-      }
-      ball.passFromTeam = -1;
-      ball.passer = null;
-      return;
     }
   }
 }
 
 function updatePlayState(match, input, dt) {
-  match.clock += dt * (5400 / match.realSeconds);
-  if (match.ball.owner) match.stats[match.ball.owner.team].possession += dt;
-  if (!match.demoMode) updateControlledPlayer(match, input, dt);
-  updateAiPlayers(match, dt);
-  updatePlayerTimers(match, dt);
-  stepBallAndResolve(match, dt);
-  if (match.state !== 'play') return;
-  separateOverlappingPlayers(match.players);
-  updateControlledAssignment(match);
-  updatePassLanePreview(match);
-  if (match.half === 1 && match.clock >= 2700) {
-    match.state = 'halftime';
-    match.stateTimer = 3;
-    match.passLane = null;
-    setBanner(match, 'HALFTIME', `${TEAMS[0].short} ${match.score[0]} – ${match.score[1]} ${TEAMS[1].short}`, 3);
-    setCommentary(match, `Half-time: ${TEAMS[0].short} ${match.score[0]}–${match.score[1]} ${TEAMS[1].short}. Ends swap after the break.`);
-    playWhistleSound(true);
-    swellCrowd(0.12, 2);
+  match.clockSeconds += dt * match.clockRate;
+  if (match.half === 1 && match.clockSeconds >= 2700) {
+    enterHalftime(match);
     return;
   }
-  if (match.clock >= 5400) {
-    match.clock = 5400;
-    match.state = 'fulltime';
-    match.passLane = null;
-    const verdict = match.score[0] > match.score[1] ? 'Lanterns lift the cup!' : match.score[0] < match.score[1] ? 'Harbor take the cup.' : 'Honours even.';
-    setCommentary(match, `Full time — ${verdict}`);
-    playWhistleSound(true);
-    swellCrowd(0.22, 3);
+  if (match.clockSeconds >= 5400) {
+    enterFulltime(match);
+    return;
   }
-}
 
-function updateKickoffState(match, dt) {
-  match.stateTimer -= dt;
-  for (const player of match.players) {
-    if (player.slot === 5 && player.team === match.kickoffTeam) continue;
-    const home = { x: player.x, y: player.y };
-    movePlayerToward(player, home.x, home.y, 0.4, dt);
+  const owner = match.ball.owner;
+  const decay = Math.exp(-dt / 25);
+  match.recentPossession[0] *= decay;
+  match.recentPossession[1] *= decay;
+  if (owner) {
+    match.stats[owner.team].possessionSeconds += dt;
+    match.recentPossession[owner.team] += dt;
   }
-  if (match.stateTimer <= 0) {
-    const taker = match.players[match.kickoffTeam * 7 + 5];
-    giveBallToPlayer(match.ball, taker);
-    match.state = 'play';
-    match.lastPossessionTeam = match.kickoffTeam;
-    if (!match.demoMode) {
-      match.controlled = match.kickoffTeam === 0 ? taker : nearestPlayerToPoint(match.players, match.ball.x, match.ball.y, 0, true);
+
+  updateHumanControl(match, input, dt);
+
+  for (const teamId of [0, 1]) {
+    const carrier = match.ball.owner;
+    if (carrier && carrier.team === teamId && teamId !== match.humanTeam) {
+      decideCarrierAction(match, carrier, dt);
     }
-    playWhistleSound(false);
+    shapeTeamWithoutBall(match, teamId, dt);
+    runGoalkeeperBrain(match, teamPlayers(match, teamId)[0], dt);
   }
+
+  integratePlayers(match, dt);
+
+  const ballEvents = [];
+  updateBallPhysics(match.ball, dt, ballEvents);
+  for (const name of ballEvents) {
+    if (name === 'post') {
+      pushEvent(match, 'post');
+      pushEvent(match, 'gasp');
+      setCommentary(match, 'Off the woodwork!');
+    }
+  }
+  resolveBallContacts(match);
+  if (match.state === 'play') resolveOutOfBounds(match);
+  refreshControlledPlayer(match);
 }
 
-function updateGoalState(match, dt) {
-  match.stateTimer -= dt;
-  match.ball.netPulse = Math.max(0, match.ball.netPulse - dt * 0.45);
-  const scorer = match.goalScorer;
+function updateGoalCelebration(match, dt) {
+  const scorer = match.lastScorer;
+  const cornerX = match.goalTeam === undefined ? CENTER_X : attackingGoalX(match.attackDirection[match.goalTeam]);
+  const cornerY = PITCH_BOTTOM - 24;
   for (const player of match.players) {
     if (player === scorer) {
-      const cornerX = match.ball.netSide < 0 ? PITCH_LEFT + 24 : PITCH_RIGHT - 24;
-      const cornerY = player.y < PITCH_CENTER_Y ? PITCH_TOP + 26 : PITCH_BOTTOM - 26;
-      movePlayerToward(player, cornerX, cornerY, 1.1, dt);
-    } else if (scorer && player.team === scorer.team && player.role !== 'GK') {
-      movePlayerToward(player, scorer.x + (player.slot - 3) * 16, scorer.y + 20, 0.95, dt);
+      player.intentX = cornerX - match.attackDirection[player.team] * 30;
+      player.intentY = cornerY;
+      player.intentSprint = true;
+    } else if (player.team === match.goalTeam) {
+      player.intentX = scorer ? scorer.x + (player.slot - 3) * 22 : player.x;
+      player.intentY = scorer ? scorer.y + 18 : player.y;
+      player.intentSprint = true;
     } else {
-      movePlayerToward(player, player.x, player.y, 0.2, dt);
+      player.intentX = player.x;
+      player.intentY = player.y;
+      player.intentSprint = false;
     }
-    player.runPhase += dt * 4;
   }
-  if (match.stateTimer <= 0) setupKickoff(match, match.kickoffTeam, 'KICK OFF');
-}
-
-function updateHalftimeState(match, dt) {
+  integratePlayers(match, dt);
+  updateBallPhysics(match.ball, dt, []);
   match.stateTimer -= dt;
   if (match.stateTimer <= 0) {
-    match.half = 2;
-    match.attackDir = [-1, 1];
-    for (const player of match.players) player.stamina = clampValue(player.stamina + 35, 0, 100);
-    setupKickoff(match, 1, 'SECOND HALF');
+    if (match.clockSeconds >= 5400) enterFulltime(match);
+    else if (match.half === 1 && match.clockSeconds >= 2700) enterHalftime(match);
+    else resetForKickoff(match, opponentTeam(match.goalTeam));
   }
-}
-
-function updateSetpieceState(match, dt) {
-  const piece = match.setpiece;
-  match.stateTimer -= dt;
-  for (const player of match.players) {
-    if (player === piece.taker) {
-      movePlayerToward(player, piece.x - match.attackDir[piece.team] * 4, piece.y, 1.0, dt);
-    } else {
-      const distanceToSpot = distanceBetween(player.x, player.y, piece.x, piece.y);
-      if (player.team !== piece.team && distanceToSpot < 78) {
-        const away = normalizeVector(player.x - piece.x, player.y - piece.y);
-        movePlayerToward(player, piece.x + away.x * 86, piece.y + away.y * 86, 0.9, dt);
-      } else {
-        movePlayerToward(player, player.x, player.y, 0.3, dt);
-      }
-    }
-  }
-  if (match.stateTimer <= 0) executeSetpiece(match);
 }
 
 export function updateMatch(match, input, dt) {
-  match.frameDt = dt;
-  match.stepCount += 1;
-  match.elapsed += dt;
-  match.banner.timer = Math.max(0, match.banner.timer - dt);
-  match.setPieceArcTimer = Math.max(0, (match.setPieceArcTimer || 0) - dt);
-  if (match.setPieceArcTimer <= 0) match.setPieceArc = null;
-  match.crowdExcitement = Math.max(0, match.crowdExcitement - dt * 0.16);
-  match.crowdDip = Math.max(0, match.crowdDip - dt);
-  stepParticles(match, dt);
-  if (match.state === 'kickoff') updateKickoffState(match, dt);
-  else if (match.state === 'play') updatePlayState(match, input, dt);
-  else if (match.state === 'goal') updateGoalState(match, dt);
-  else if (match.state === 'halftime') updateHalftimeState(match, dt);
-  else if (match.state === 'setpiece') updateSetpieceState(match, dt);
-  else if (match.state === 'fulltime') {
-    if (input.wasPressed('restart')) restartMatch(match);
-    else if (input.wasPressed('confirm')) returnToTitle(match);
+  match.time += dt;
+  match.events.length = 0;
+  if (match.state === 'play') {
+    updatePlayState(match, input, dt);
+  } else if (match.state === 'goal') {
+    match.clockSeconds += dt * match.clockRate * 0.35;
+    updateGoalCelebration(match, dt);
+  } else if (match.state === 'kickoff') {
+    integratePlayers(match, dt);
+    match.stateTimer -= dt;
+    if (match.stateTimer <= 0) {
+      match.state = 'play';
+      const taker = match.ball.owner;
+      if (taker && taker.team !== match.humanTeam) {
+        const partner = nearestPlayerTo(teamPlayers(match, taker.team), taker.x, taker.y, (p) => p !== taker && p.role !== 'GK');
+        if (partner) passBall(match, taker, false, partner);
+      }
+      pushEvent(match, 'whistle');
+    }
+  } else if (match.state === 'setpiece') {
+    for (const player of match.players) {
+      if (match.pendingSetPiece && match.pendingSetPiece.kind === 'corner') {
+        const goalX = attackingGoalX(match.attackDirection[match.pendingSetPiece.team]);
+        if (player.role === 'FW' || player.role === 'MF') {
+          player.intentX = goalX - match.attackDirection[match.pendingSetPiece.team] * (70 + player.slot * 16);
+          player.intentY = CENTER_Y + (player.slot - 3) * 34;
+          player.intentSprint = true;
+        }
+      }
+    }
+    integratePlayers(match, dt);
+    match.stateTimer -= dt;
+    if (match.stateTimer <= 0) executeSetPiece(match);
+  } else if (match.state === 'halftime') {
+    integratePlayers(match, dt);
+    match.stateTimer -= dt;
+    if (match.stateTimer <= 0) {
+      resetForKickoff(match, opponentTeam(match.firstKickoffTeam));
+      showBanner(match, 'SECOND HALF', 'Play resumes', 1.4);
+    }
+  } else if (match.state === 'fulltime') {
+    integratePlayers(match, dt);
   }
+  updateVisuals(match, dt);
 }
 
-export function runHeadlessSimulation(match, input) {
-  const step = 1 / 30;
+export function simulateFullMatch(seed, difficultyIndex, durationMinutes) {
+  const match = createMatch({ seed, difficultyIndex, durationMinutes, humanTeam: -1 });
   let steps = 0;
-  let finite = true;
-  startMatchFromTitle(match);
-  while (match.state !== 'fulltime' && steps < 20000) {
-    updateMatch(match, input, step);
+  let sawNaN = false;
+  while (match.state !== 'fulltime' && steps < 60 * 60 * 12) {
+    updateMatch(match, null, 1 / 60);
     steps += 1;
-    if (steps % 90 === 0) {
+    if (steps % 240 === 0) {
       for (const player of match.players) {
-        if (!Number.isFinite(player.x) || !Number.isFinite(player.y) || !Number.isFinite(player.stamina)) finite = false;
+        if (!Number.isFinite(player.x) || !Number.isFinite(player.y)) sawNaN = true;
       }
-      if (!Number.isFinite(match.ball.x) || !Number.isFinite(match.ball.y) || !Number.isFinite(match.ball.z)) finite = false;
-      if (!finite) break;
+      if (!Number.isFinite(match.ball.x) || !Number.isFinite(match.ball.y)) sawNaN = true;
     }
   }
-  const possessionTotal = match.stats[0].possession + match.stats[1].possession;
-  const passed = finite && match.state === 'fulltime' && possessionTotal > 0;
+  const finiteStats = match.stats.every((s) => Object.values(s).every((v) => Number.isFinite(v)));
   return {
-    passed,
-    steps,
-    score: [...match.score],
+    ok: match.state === 'fulltime' && !sawNaN && finiteStats,
+    seed,
+    score: match.score.slice(),
     shots: [match.stats[0].shots, match.stats[1].shots],
-    passes: [match.stats[0].passes, match.stats[1].passes],
-    tackles: [match.stats[0].tackles, match.stats[1].tackles],
-    possession: [Math.round(match.stats[0].possession), Math.round(match.stats[1].possession)],
+    steps,
+    playerOfMatch: match.playerOfMatch,
   };
 }

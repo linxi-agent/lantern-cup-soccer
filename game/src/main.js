@@ -1,111 +1,149 @@
-// Lantern Cup boot: canvas setup, fixed-step loop, pause and mute wiring, shot/test modes.
-//
-// SYSTEMS MAP — system -> file -> screenshot evidence (see SYSTEM_SCREENSHOT_EVIDENCE in game/src/shots.js):
-//   Charged shot that rises + goalkeeper full-stretch dive ................. game/src/match.js + game/src/ball.js -> Screenshot 1
-//   Set piece delivery with defensive wall + header contest ................ game/src/match.js -> Screenshot 2
-//   Stamina model with shirt-number nameplates and stamina bars ............ game/src/players.js + game/src/render.js -> Screenshot 2
-//   Pressing AI (nearest presser + cover defender on the passing lane) ..... game/src/ai.js -> Screenshot 2
-//   Through-ball choice, support runs and passing-lane preview ............. game/src/ai.js + game/src/match.js -> Screenshot 1
-//   Goal celebration with net bulge, confetti and crowd wave ............... game/src/match.js + game/src/render.js -> Screenshot 3
-//   Two halves with swapped ends and a 90-minute clock ..................... game/src/match.js -> Screenshot 4
-//   Full-time sheet: shots, on target, possession, passes, tackles, corners, saves, star player .. game/src/render.js -> Screenshot 4
-//   Ball flight trail and shot trajectory preview .......................... game/src/ball.js + game/src/render.js -> Screenshot 1
-//   Live commentary ticker and possession bar .............................. game/src/match.js + game/src/render.js -> Screenshot 1
-//   Difficulty presets Amateur / Pro / Legend .............................. game/src/config.js -> Screenshot 1
-//   Deterministic screenshot staging and the AI-vs-AI self-test ............ game/src/shots.js -> Screenshots 1-4
-
-import { VIEW_WIDTH, VIEW_HEIGHT } from './config.js';
+// Boot and main loop: fixed-step updates, screen flow (title, match, pause, full time) and audio wiring.
+import { VIEW_WIDTH, VIEW_HEIGHT, CENTER_X, FIXED_STEP, DIFFICULTIES, MATCH_LENGTHS } from './config.js';
 import { createInputState } from './input.js';
-import { createMatch, updateMatch, updateTitle, formatMatchClock } from './match.js';
-import { drawMatch } from './render.js';
-import { parseShotParams, applyShotScene, runSelfTest } from './shots.js';
-import { startAudioOnGesture, toggleMute, playClickSound } from './audio.js';
+import { createMatch, updateMatch, simulateFullMatch } from './match.js';
+import { drawScene, drawTitleScreen, drawPausePanel, drawEndScreen } from './render.js';
+import { createAudioEngine } from './audio.js';
+import { parseShotParams, stageShotScene } from './shots.js';
 
 const canvas = document.getElementById('game');
 const statusLine = document.getElementById('status');
 const ctx = canvas.getContext('2d');
+canvas.width = VIEW_WIDTH;
+canvas.height = VIEW_HEIGHT;
 
 window.addEventListener('error', (event) => {
-  statusLine.textContent = `ERROR ${event.message}`;
+  statusLine.textContent = `ERROR: ${event.message}`;
 });
-
-function fitCanvasToWindow() {
-  const scale = Math.min(window.innerWidth / VIEW_WIDTH, window.innerHeight / VIEW_HEIGHT);
-  canvas.style.width = `${Math.floor(VIEW_WIDTH * scale)}px`;
-  canvas.style.height = `${Math.floor(VIEW_HEIGHT * scale)}px`;
-  canvas.style.left = '50%';
-  canvas.style.top = '50%';
-  canvas.style.transform = 'translate(-50%, -50%)';
-}
-window.addEventListener('resize', fitCanvasToWindow);
-fitCanvasToWindow();
 
 const params = parseShotParams(window.location.search);
 const input = createInputState(canvas);
-const match = createMatch({ difficultyIndex: 1, lengthIndex: 1, seed: params.seed, demoMode: params.test === 'sim' });
+const audio = createAudioEngine();
+
+function playMatchEvents(match) {
+  for (const event of match.events) {
+    if (event.name === 'kick') audio.playKickSound(event.data || 0.4);
+    else if (event.name === 'post') audio.playPostClang();
+    else if (event.name === 'tackle') audio.playTackleThud();
+    else if (event.name === 'goal') audio.playGoalCheer();
+    else if (event.name === 'save') audio.playCrowdGasp();
+    else if (event.name === 'gasp') audio.playCrowdGasp();
+    else if (event.name === 'whistle') audio.playWhistle(Boolean(event.data));
+  }
+  audio.setCrowdExcitement(match.crowdExcitement);
+}
+
+function reportStatus(match) {
+  statusLine.textContent = `LAN ${match.score[0]}-${match.score[1]} HAR state=${match.state} clock=${Math.floor(match.clockSeconds)}`;
+}
 
 if (params.test === 'sim') {
-  const result = runSelfTest(match);
-  drawMatch(ctx, match);
-  statusLine.textContent = result.passed
-    ? `TEST PASS seed=${params.seed} score=LAN ${result.score[0]}-${result.score[1]} HAR shots=${result.shots[0]}-${result.shots[1]} passes=${result.passes[0]}-${result.passes[1]} tackles=${result.tackles[0]}-${result.tackles[1]} steps=${result.steps}`
-    : `TEST FAIL seed=${params.seed} state=${match.state} steps=${result.steps}`;
+  const result = simulateFullMatch(params.seed, 1, 2);
+  statusLine.textContent = `SIM ${result.ok ? 'OK' : 'FAIL'} seed=${result.seed} LAN ${result.score[0]}-${result.score[1]} HAR shots ${result.shots[0]}-${result.shots[1]} steps ${result.steps} pom ${result.playerOfMatch}`;
+  const displayMatch = createMatch({ seed: params.seed, difficultyIndex: 1, durationMinutes: 2 });
+  stageShotScene(displayMatch, 'end');
+  displayMatch.score = result.score.slice();
+  drawScene(ctx, displayMatch, { now: 12.5, muted: false });
+  drawEndScreen(ctx, displayMatch);
 } else if (params.shot) {
-  applyShotScene(match, params.shot);
-  drawMatch(ctx, match);
+  const match = createMatch({ seed: params.seed, difficultyIndex: 1, durationMinutes: 4 });
+  stageShotScene(match, params.shot);
   statusLine.textContent = `SHOT READY ${params.shot}`;
-} else {
-  statusLine.textContent = 'Lantern Cup title screen';
-  let lastTime = performance.now();
-  let accumulator = 0;
-  let audioStarted = false;
-  const STEP = 1 / 60;
-
-  function frame(now) {
-    requestAnimationFrame(frame);
-    let frameSeconds = (now - lastTime) / 1000;
-    lastTime = now;
-    if (frameSeconds > 0.25) frameSeconds = 0.25;
-    accumulator += frameSeconds;
-
-    if (input.state.gestureSeen && !audioStarted) {
-      startAudioOnGesture();
-      audioStarted = true;
-    }
-
-    let steps = 0;
-    while (accumulator >= STEP && steps < 4) {
-      input.refreshInput(STEP);
-      if (input.wasPressed('mute')) toggleMute();
-      if (match.state === 'title') {
-        updateTitle(match, input);
-      } else if (match.paused) {
-        if (input.wasPressed('pause')) {
-          match.paused = false;
-          playClickSound();
-        } else if (input.wasPressed('restart')) {
-          match.paused = false;
-          match.state = 'fulltime';
-          updateMatch(match, input, STEP);
-        }
-      } else {
-        if (input.wasPressed('pause') && match.state !== 'fulltime') {
-          match.paused = true;
-          playClickSound();
-        } else {
-          updateMatch(match, input, STEP);
-        }
-      }
-      input.clearPressedEdges();
-      accumulator -= STEP;
-      steps += 1;
-    }
-    if (steps === 4) accumulator = 0;
-
-    drawMatch(ctx, match);
-    statusLine.textContent = match.state === 'title'
-      ? 'Lantern Cup title screen'
-      : `Lantern Cup LAN ${match.score[0]}-${match.score[1]} HAR ${formatMatchClock(match.clock)} ${match.state}`;
+  function drawStagedFrame() {
+    drawScene(ctx, match, { now: 12.5, muted: false });
+    if (params.shot === 'end') drawEndScreen(ctx, match);
+    requestAnimationFrame(drawStagedFrame);
   }
+  drawStagedFrame();
+} else {
+  const titleState = { difficultyIndex: 1, durationIndex: 1 };
+  let screen = 'title';
+  let paused = false;
+  let match = createMatch({ seed: 7, difficultyIndex: 1, durationMinutes: 4 });
+  match.banner.timer = 0;
+  match.commentary.timer = 0;
+  let accumulator = 0;
+  let lastTimestamp = performance.now();
+
+  function startMatchFromTitle() {
+    audio.ensureAudioStarted();
+    audio.playClickSound();
+    match = createMatch({
+      seed: Math.floor(Math.random() * 100000) + 1,
+      difficultyIndex: titleState.difficultyIndex,
+      durationMinutes: MATCH_LENGTHS[titleState.durationIndex],
+    });
+    screen = 'game';
+    paused = false;
+    reportStatus(match);
+  }
+
+  function handleTitleInput() {
+    if (input.wasActionPressed('left')) titleState.difficultyIndex = (titleState.difficultyIndex + DIFFICULTIES.length - 1) % DIFFICULTIES.length;
+    if (input.wasActionPressed('right')) titleState.difficultyIndex = (titleState.difficultyIndex + 1) % DIFFICULTIES.length;
+    if (input.wasActionPressed('up')) titleState.durationIndex = (titleState.durationIndex + MATCH_LENGTHS.length - 1) % MATCH_LENGTHS.length;
+    if (input.wasActionPressed('down')) titleState.durationIndex = (titleState.durationIndex + 1) % MATCH_LENGTHS.length;
+    if (input.state.mouseLeftPressed) {
+      const mx = input.state.mouseX;
+      const my = input.state.mouseY;
+      DIFFICULTIES.forEach((difficulty, index) => {
+        const x = CENTER_X - 300 + index * 170;
+        if (mx >= x && mx <= x + 150 && my >= 254 && my <= 288) titleState.difficultyIndex = index;
+      });
+      MATCH_LENGTHS.forEach((minutes, index) => {
+        const x = CENTER_X - 300 + index * 170;
+        if (mx >= x && mx <= x + 150 && my >= 338 && my <= 372) titleState.durationIndex = index;
+      });
+    }
+    if (input.wasActionPressed('confirm')) startMatchFromTitle();
+  }
+
+  function handleGameInput() {
+    if (input.wasActionPressed('mute')) audio.toggleMute();
+    if (input.wasActionPressed('pause') && match.state !== 'fulltime') {
+      paused = !paused;
+      audio.playClickSound();
+    }
+    if (match.state === 'fulltime') {
+      if (input.wasActionPressed('restart')) startMatchFromTitle();
+      else if (input.wasActionPressed('confirm')) {
+        screen = 'title';
+        match = createMatch({ seed: 7, difficultyIndex: titleState.difficultyIndex, durationMinutes: MATCH_LENGTHS[titleState.durationIndex] });
+      }
+    }
+  }
+
+  function frame(timestamp) {
+    const elapsed = Math.min((timestamp - lastTimestamp) / 1000, 0.25);
+    lastTimestamp = timestamp;
+    input.advanceInputClock(elapsed);
+    const now = timestamp / 1000;
+
+    if (screen === 'title') {
+      handleTitleInput();
+      drawScene(ctx, match, { now, muted: audio.isMuted() });
+      drawTitleScreen(ctx, match, titleState, now);
+    } else {
+      handleGameInput();
+      if (!paused) {
+        accumulator += elapsed;
+        let steps = 0;
+        while (accumulator >= FIXED_STEP && steps < 5) {
+          updateMatch(match, input, FIXED_STEP);
+          playMatchEvents(match);
+          accumulator -= FIXED_STEP;
+          steps += 1;
+        }
+        if (steps === 5) accumulator = 0;
+        reportStatus(match);
+      }
+      drawScene(ctx, match, { now, muted: audio.isMuted() });
+      if (match.state === 'fulltime') drawEndScreen(ctx, match);
+      else if (paused) drawPausePanel(ctx);
+    }
+    input.clearPressedEdges();
+    requestAnimationFrame(frame);
+  }
+  statusLine.textContent = 'TITLE READY';
   requestAnimationFrame(frame);
 }

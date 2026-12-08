@@ -1,9 +1,8 @@
 // Lantern Cup hand-in program (Node 22, standard library only).
-// Copies this repository's game/ and screenshots/ folders to the output directory
-// (/output in the grader, or MAKEFUN_OUTPUT_DIR locally) and writes dossier.json
-// with the vendored make.fun library so the judge summary matches the gate's rebuild.
-
-import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+// Copies game/ and screenshots/ beside this file into the output directory and writes
+// dossier.json with the vendored make.fun library, so the sealed scorer can re-derive
+// the exact same dossier from the submitted files.
+import { cpSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildDossier, DossierError, type DossierCaps } from './vendor/makefun-game.ts';
@@ -26,13 +25,19 @@ const dossierCaps: DossierCaps = {
   game_path_max_bytes: 1000,
 };
 
+function describeScreenshots(): string {
+  const dir = join(outputDir, 'screenshots');
+  if (!existsSync(dir)) return 'screenshots/ is missing';
+  const names = readdirSync(dir).sort();
+  if (names.length === 0) return 'screenshots/ is empty';
+  return names.map((name) => `${name} (${statSync(join(dir, name)).size} bytes)`).join(', ');
+}
+
 try {
   writeFileSync(join(outputDir, 'dossier.json'), buildDossier(outputDir, dossierCaps));
 } catch (error) {
-  if (error instanceof DossierError) {
-    console.error(`main.ts: dossier refused: ${error.message}`);
-    process.exitCode = 1;
-  } else {
-    throw error;
-  }
+  if (!(error instanceof DossierError)) throw error;
+  console.error(`main.ts: no dossier.json written: ${error.message}`);
+  console.error(`screenshots seen: ${describeScreenshots()}`);
+  process.exitCode = 1;
 }

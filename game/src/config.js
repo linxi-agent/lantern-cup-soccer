@@ -1,94 +1,133 @@
-// Lantern Cup tuning constants: pitch geometry, team kits, difficulty presets.
-
+// Lantern Cup constants: pitch geometry, team colours, difficulty presets and small maths helpers.
 export const VIEW_WIDTH = 1280;
 export const VIEW_HEIGHT = 720;
-export const HUD_HEIGHT = 56;
+export const HUD_HEIGHT = 58;
 
-export const PITCH_LEFT = 92;
-export const PITCH_RIGHT = 1188;
-export const PITCH_TOP = 116;
-export const PITCH_BOTTOM = 652;
+export const PITCH_LEFT = 104;
+export const PITCH_RIGHT = 1176;
+export const PITCH_TOP = 118;
+export const PITCH_BOTTOM = 662;
 export const PITCH_WIDTH = PITCH_RIGHT - PITCH_LEFT;
 export const PITCH_HEIGHT = PITCH_BOTTOM - PITCH_TOP;
-export const PITCH_CENTER_X = (PITCH_LEFT + PITCH_RIGHT) / 2;
-export const PITCH_CENTER_Y = (PITCH_TOP + PITCH_BOTTOM) / 2;
+export const CENTER_X = (PITCH_LEFT + PITCH_RIGHT) / 2;
+export const CENTER_Y = (PITCH_TOP + PITCH_BOTTOM) / 2;
 
-export const GOAL_MOUTH_HALF = 56;
-export const GOAL_DEPTH = 26;
-export const GOAL_BAR_HEIGHT = 36;
-export const PENALTY_BOX_DEPTH = 150;
-export const PENALTY_BOX_HALF = 152;
-export const SIX_YARD_DEPTH = 58;
-export const SIX_YARD_HALF = 84;
-export const PENALTY_SPOT_DEPTH = 102;
-export const CENTER_CIRCLE_RADIUS = 76;
+export const GOAL_HALF_HEIGHT = 62;
+export const GOAL_DEPTH = 22;
+export const CROSSBAR_HEIGHT = 36;
+export const BOX_WIDTH = 152;
+export const BOX_HEIGHT = 310;
+export const SMALL_BOX_WIDTH = 60;
+export const SMALL_BOX_HEIGHT = 178;
+export const PENALTY_SPOT_DISTANCE = 106;
+export const CENTER_CIRCLE_RADIUS = 72;
+export const CORNER_ARC_RADIUS = 13;
 
-export const PLAYER_RADIUS = 14;
-export const BALL_RADIUS = 8;
-export const POST_RADIUS = 4;
+export const TEAM_LANTERNS = 0;
+export const TEAM_HARBOR = 1;
+export const PLAYERS_PER_TEAM = 7;
 
 export const TEAMS = [
   {
-    id: 0, name: 'Lanterns', short: 'LAN',
-    shirt: '#17b8a6', shirtDark: '#0c7a6e', shorts: '#f4f1e6', socks: '#0c7a6e',
-    keeperShirt: '#e5488c', keeperShorts: '#2b2135',
+    code: 'LAN',
+    name: 'Lanterns',
+    shirt: '#17b8a6',
+    shirtDark: '#0d8a7c',
+    shorts: '#0b3f3a',
+    socks: '#e8f6f3',
+    keeperShirt: '#f5c518',
   },
   {
-    id: 1, name: 'Harbor', short: 'HAR',
-    shirt: '#f2a81d', shirtDark: '#b97a08', shorts: '#22304d', socks: '#22304d',
-    keeperShirt: '#c8ccd4', keeperShorts: '#333a45',
+    code: 'HAR',
+    name: 'Harbor',
+    shirt: '#f2a81d',
+    shirtDark: '#c47f0e',
+    shorts: '#4a2c07',
+    socks: '#fdf3e0',
+    keeperShirt: '#e879f9',
   },
 ];
 
-// Formation anchors in an "attacking right" frame: x is depth from own goal (0..1), y across (0..1).
-export const FORMATION = [
-  { role: 'GK', x: 0.035, y: 0.50 },
-  { role: 'DF', x: 0.19, y: 0.30 },
-  { role: 'DF', x: 0.19, y: 0.70 },
-  { role: 'MF', x: 0.43, y: 0.27 },
-  { role: 'MF', x: 0.43, y: 0.73 },
-  { role: 'FW', x: 0.63, y: 0.37 },
-  { role: 'FW', x: 0.63, y: 0.63 },
+// Shirt numbers and short names, in slot order: keeper, two defenders, two midfielders, two forwards.
+export const SQUADS = [
+  [
+    { number: 1, name: 'Milo' },
+    { number: 4, name: 'Tomas' },
+    { number: 5, name: 'Rian' },
+    { number: 8, name: 'Felix' },
+    { number: 10, name: 'Omar' },
+    { number: 9, name: 'Jude' },
+    { number: 11, name: 'Silas' },
+  ],
+  [
+    { number: 1, name: 'Bram' },
+    { number: 3, name: 'Otto' },
+    { number: 6, name: 'Nico' },
+    { number: 7, name: 'Hugo' },
+    { number: 10, name: 'Emil' },
+    { number: 9, name: 'Pavel' },
+    { number: 11, name: 'Rune' },
+  ],
+];
+
+export const SLOT_ROLES = ['GK', 'DF', 'DF', 'MF', 'MF', 'FW', 'FW'];
+
+// Formation anchors as fractions: x runs from the team's own goal (0) to the goal it attacks (1).
+export const FORMATION_ANCHORS = [
+  { x: 0.03, y: 0.50 },
+  { x: 0.20, y: 0.30 },
+  { x: 0.20, y: 0.70 },
+  { x: 0.42, y: 0.34 },
+  { x: 0.42, y: 0.66 },
+  { x: 0.66, y: 0.38 },
+  { x: 0.66, y: 0.62 },
 ];
 
 export const DIFFICULTIES = [
-  {
-    name: 'Amateur', aiSpeed: 0.88, aiReaction: 0.42, passError: 0.16,
-    shotError: 0.22, pressRange: 150, keeperReach: 0.82, keeperReaction: 0.30,
-  },
-  {
-    name: 'Pro', aiSpeed: 0.97, aiReaction: 0.28, passError: 0.09,
-    shotError: 0.13, pressRange: 210, keeperReach: 1.0, keeperReaction: 0.20,
-  },
-  {
-    name: 'Legend', aiSpeed: 1.05, aiReaction: 0.17, passError: 0.045,
-    shotError: 0.07, pressRange: 280, keeperReach: 1.14, keeperReaction: 0.12,
-  },
+  { name: 'Amateur', opponentSpeed: 0.86, reaction: 0.78, passError: 0.17, shotError: 30, pressStrength: 0.68, keeperReach: 46, keeperSave: 0.52 },
+  { name: 'Pro', opponentSpeed: 0.96, reaction: 0.92, passError: 0.10, shotError: 20, pressStrength: 0.85, keeperReach: 54, keeperSave: 0.64 },
+  { name: 'Legend', opponentSpeed: 1.04, reaction: 1.05, passError: 0.05, shotError: 12, pressStrength: 1.0, keeperReach: 62, keeperSave: 0.74 },
 ];
 
-export const MATCH_LENGTHS = [
-  { label: '2 min', realSeconds: 120 },
-  { label: '4 min', realSeconds: 240 },
-  { label: '6 min', realSeconds: 360 },
-];
+export const MATCH_LENGTHS = [2, 4, 6];
 
-export const BASE_SPEED = 208;
-export const SPRINT_SPEED = 292;
-export const BALL_FRICTION = 150;
-export const BALL_GRAVITY = 920;
+export const PLAYER_BASE_SPEED = 196;
+export const PLAYER_SPRINT_SPEED = 268;
+export const KEEPER_BASE_SPEED = 210;
+export const BALL_GRAVITY = 540;
+export const FIXED_STEP = 1 / 60;
 
 export function clampValue(value, low, high) {
   return value < low ? low : value > high ? high : value;
 }
 
-export function distanceBetween(ax, ay, bx, by) {
-  const dx = bx - ax;
-  const dy = by - ay;
+export function lerpValue(from, to, t) {
+  return from + (to - from) * t;
+}
+
+export function distanceBetween(x1, y1, x2, y2) {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
   return Math.sqrt(dx * dx + dy * dy);
 }
 
 export function normalizeVector(x, y) {
   const length = Math.sqrt(x * x + y * y);
-  if (length < 0.0001) return { x: 0, y: 0, length: 0 };
-  return { x: x / length, y: y / length, length };
+  if (length < 0.0001) return { x: 1, y: 0 };
+  return { x: x / length, y: y / length };
+}
+
+export function angleBetweenVectors(ax, ay, bx, by) {
+  const a = normalizeVector(ax, ay);
+  const b = normalizeVector(bx, by);
+  const dot = clampValue(a.x * b.x + a.y * b.y, -1, 1);
+  return Math.acos(dot);
+}
+
+export function attackingGoalX(attackDirection) {
+  return attackDirection > 0 ? PITCH_RIGHT : PITCH_LEFT;
+}
+
+export function defendingGoalX(attackDirection) {
+  return attackDirection > 0 ? PITCH_LEFT : PITCH_RIGHT;
 }
