@@ -7,6 +7,15 @@ import {
 
 const LANTERN_NAMES = ['Milo', 'Tomas', 'Rian', 'Felix', 'Omar', 'Jude', 'Silas'];
 const HARBOR_NAMES = ['Bram', 'Otto', 'Nico', 'Hugo', 'Emil', 'Pavel', 'Rune'];
+const SHIRT_NUMBERS_BY_SLOT = [1, 2, 5, 4, 8, 9, 11];
+
+export function assignShirtNumberToSlot(slot) {
+  return SHIRT_NUMBERS_BY_SLOT[slot];
+}
+
+export function describePlayerWithShirtNumber(player) {
+  return `#${player.shirtNumber} ${player.name}`;
+}
 
 export function formationAnchorPoint(teamId, slot, attackDirection) {
   const anchor = FORMATION[slot];
@@ -23,6 +32,7 @@ export function createTeamPlayers(teamId, attackDirection) {
     const home = formationAnchorPoint(teamId, slot, attackDirection);
     return {
       team: teamId, slot, role: anchor.role, name: names[slot],
+      shirtNumber: assignShirtNumberToSlot(slot),
       x: home.x, y: home.y, vx: 0, vy: 0,
       facingX: attackDirection, facingY: 0,
       stamina: 100, runPhase: slot * 0.7, speedNow: 0,

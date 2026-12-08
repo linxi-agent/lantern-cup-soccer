@@ -8,7 +8,8 @@ A floodlit 7-a-side soccer game that runs offline in a desktop browser. You coac
 the Lanterns (teal) against Harbor (amber) across a full 90-minute match clock:
 two halves, swapped ends, throw-ins, corners, goal kicks, free kicks, and a
 full-time stats sheet. Entered in make.fun's
-[best soccer game bounty](https://make.fun/c/best-soccer-game-20261207-1600).
+[best soccer game bounty](https://make.fun/bounty/best-soccer-game-20261207-1600)
+(competition page: https://make.fun/c/best-soccer-game-20261207-1600).
 
 ## Play
 
@@ -43,48 +44,60 @@ ball for extra power.
 
 ## Systems
 
-Each system is visible on screen during play and implemented in one place:
+Each system is visible on screen during play, implemented in one place,
+and mapped to its screenshot evidence (system → file → screenshot):
 
-- **Stamina model** (`game/src/players.js`) — sprinting, tackling and team
-  pressing drain each player's stamina; tired players run slower, shoot
-  weaker and carry a TIRED tag. Recover by jogging.
-- **Pressing AI** (`game/src/ai.js`) — the nearest defender presses the
-  carrier while a second covers the dangerous passing lane, trapping him
-  against the touchline. Hold E to send both.
-- **Passing and through balls** (`game/src/ai.js`, `game/src/match.js`) —
-  receivers are chosen by openness and forward progress; the best
-  through-ball lane is previewed on the pitch while you hold the ball.
-- **Support runs** (`game/src/ai.js`) — forwards bend runs into channels,
-  midfielders open passing angles, and the whole block shifts with the ball.
-- **Goalkeeper logic** (`game/src/match.js`, `game/src/ai.js`) — keepers
-  track the ball's angle, rush loose balls, and dive at shots after a
-  reaction delay; hard shots are parried, soft ones held, saves counted.
-- **Set pieces** (`game/src/match.js`) — throw-ins, corners, goal kicks
-  and free kicks for fouls, each with its own restart routine.
-- **Halves and ends swap** (`game/src/match.js`) — a 90-minute clock over
-  two halves; at half-time the teams swap ends and stamina partly recovers.
-- **Shots and ball flight** (`game/src/ball.js`) — charged shots rise and
-  can clear the bar, volleys gain power, posts rebound, nets bulge, and
-  fast balls leave a fading trail.
-- **Match presentation** (`game/src/render.js`) — formation labels, a live
-  possession bar, nameplates with stamina bars for the carrier and the
-  nearest presser, and a commentary ticker calling goals, saves and traps.
-- **Full-time sheet** (`game/src/render.js`) — shots, on target,
-  possession, passes, pass accuracy, tackles, saves and man of the match.
-- **Difficulty** (`game/src/config.js`) — Amateur, Pro and Legend change
-  AI speed, reaction time, pass and shot accuracy, pressing range and
-  keeper reach.
+- **Charged shots and goalkeeper dives** (`game/src/match.js`,
+  `game/src/ball.js`) → **Screenshot 1** — hold to charge: the shot rises
+  with power, leaves a gold trail and a separated shadow, and the keeper
+  dives at full stretch after a reaction delay; hard shots are parried,
+  soft ones held, saves counted.
+- **Set pieces: free kicks, corners, throw-ins, goal kicks**
+  (`game/src/match.js`) → **Screenshot 2** — a free-kick delivery arcs
+  over a three-man wall to a header contest at the landing spot; corners
+  are counted on the full-time sheet.
+- **Stamina model** (`game/src/players.js`, `game/src/render.js`) →
+  **Screenshot 2** — sprinting, tackling and team pressing drain stamina;
+  shirt-number nameplates (`#5 Rian`) carry stamina bars, tired players
+  run slower, shoot weaker and carry a TIRED tag. Recover by jogging.
+- **Pressing AI and double press** (`game/src/ai.js`) → **Screenshot 2** —
+  the nearest defender presses the carrier while a second covers the
+  dangerous passing lane. Hold E to send both.
+- **Passing, through balls and support runs** (`game/src/ai.js`,
+  `game/src/match.js`) → **Screenshot 1** — receivers are chosen by
+  openness and forward progress; the through-ball lane is previewed on
+  the pitch, forwards bend runs into channels, and the block shifts
+  with the ball.
+- **Goal celebration** (`game/src/match.js`, `game/src/render.js`) →
+  **Screenshot 3** — the net bulges, confetti falls, the crowd waves and
+  the scorer (nameplate with shirt number) runs to the corner.
+- **Halves and ends swap** (`game/src/match.js`) → **Screenshot 4** — a
+  90-minute clock over two halves; at half-time the teams swap ends and
+  stamina partly recovers.
+- **Full-time sheet** (`game/src/render.js`) → **Screenshot 4** — shots,
+  on target, possession, passes, pass accuracy, tackles won, corners,
+  saves and man of the match, over the still-visible pitch.
+- **Match presentation** (`game/src/render.js`) → **Screenshots 1–3** —
+  a large LAN/HAR scoreboard and clock, a possession bar, enlarged
+  charge meter and aim arrow, and a commentary ticker calling the exact
+  event on screen (`67' Harbor free kick — #5 Rian rises to head it clear!`).
+- **Difficulty** (`game/src/config.js`) → **Screenshot 1** — Amateur, Pro
+  and Legend change AI speed, reaction time, pass and shot accuracy,
+  pressing range and keeper reach.
 - **Sound** (`game/src/audio.js`) — synthesized WebAudio whistle, kicks,
   post clang and a crowd that swells when the ball crosses the line.
 
 ## Screenshots
 
-`screenshots/` holds four real renders of the game: a first-half attack
-with a shot charging, two pressers closing in and a through-ball lane
-previewed; a second-half touchline double-team trap; a goal celebration
-with the shot's trail still hanging in the air; and the full-time stats
-screen. They are staged deterministically through the game's own `?shot=`
-scenes in `game/src/shots.js`.
+`screenshots/` holds four real renders of the game: (1) a first-half
+shot already struck — the ball in the air with trail and shadow, the
+Harbor keeper at full stretch, charge meter and aim arrow enlarged;
+(2) a second-half Harbor free kick arcing over a three-man wall to a
+header contest, with shirt-number nameplate and stamina bar; (3) a goal
+celebration with net bulge, confetti and crowd wave; and (4) the
+full-time stats screen with eight stat rows and man of the match. They
+are staged deterministically through the game's own `?shot=` scenes in
+`game/src/shots.js`.
 
 ## Layout
 

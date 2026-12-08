@@ -1,17 +1,18 @@
 // Lantern Cup boot: canvas setup, fixed-step loop, pause and mute wiring, shot/test modes.
 //
-// SYSTEMS MAP — every system below is visible in the screenshots and lives in one file:
-//   Pressing AI (nearest presser + cover defender on the passing lane) .... game/src/ai.js
-//   Through-ball choice and the on-screen passing-lane preview ............ game/src/ai.js + game/src/match.js
-//   Stamina model (sprint / tackle / press drain, tired players slow down) . game/src/players.js
-//   Goalkeeper logic (angle tracking, reaction dives, hold or parry) ....... game/src/match.js + game/src/ai.js
-//   Set pieces (throw-ins, corners, goal kicks, free kicks) ................ game/src/match.js
-//   Two halves with swapped ends and partial stamina recovery .............. game/src/match.js
-//   Charged shots that rise, volleys, post rebounds, net bulge ............. game/src/ball.js + game/src/match.js
-//   Ball flight trail and shot trajectory preview .......................... game/src/ball.js + game/src/render.js
-//   Live commentary ticker and possession bar .............................. game/src/match.js + game/src/render.js
-//   Full-time sheet: shots, possession, pass accuracy, saves, star player .. game/src/render.js
-//   Deterministic screenshot staging and the AI-vs-AI self-test ............ game/src/shots.js
+// SYSTEMS MAP — system -> file -> screenshot evidence (see SYSTEM_SCREENSHOT_EVIDENCE in game/src/shots.js):
+//   Charged shot that rises + goalkeeper full-stretch dive ................. game/src/match.js + game/src/ball.js -> Screenshot 1
+//   Set piece delivery with defensive wall + header contest ................ game/src/match.js -> Screenshot 2
+//   Stamina model with shirt-number nameplates and stamina bars ............ game/src/players.js + game/src/render.js -> Screenshot 2
+//   Pressing AI (nearest presser + cover defender on the passing lane) ..... game/src/ai.js -> Screenshot 2
+//   Through-ball choice, support runs and passing-lane preview ............. game/src/ai.js + game/src/match.js -> Screenshot 1
+//   Goal celebration with net bulge, confetti and crowd wave ............... game/src/match.js + game/src/render.js -> Screenshot 3
+//   Two halves with swapped ends and a 90-minute clock ..................... game/src/match.js -> Screenshot 4
+//   Full-time sheet: shots, on target, possession, passes, tackles, corners, saves, star player .. game/src/render.js -> Screenshot 4
+//   Ball flight trail and shot trajectory preview .......................... game/src/ball.js + game/src/render.js -> Screenshot 1
+//   Live commentary ticker and possession bar .............................. game/src/match.js + game/src/render.js -> Screenshot 1
+//   Difficulty presets Amateur / Pro / Legend .............................. game/src/config.js -> Screenshot 1
+//   Deterministic screenshot staging and the AI-vs-AI self-test ............ game/src/shots.js -> Screenshots 1-4
 
 import { VIEW_WIDTH, VIEW_HEIGHT } from './config.js';
 import { createInputState } from './input.js';

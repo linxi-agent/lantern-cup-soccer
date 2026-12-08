@@ -38,7 +38,16 @@ export function formatMatchClock(totalSeconds) {
 }
 
 function freshStats() {
-  return { shots: 0, onTarget: 0, possession: 0, passes: 0, passAttempts: 0, tackles: 0, saves: 0 };
+  return { shots: 0, onTarget: 0, possession: 0, passes: 0, passAttempts: 0, tackles: 0, saves: 0, corners: 0 };
+}
+
+export function recordCornerAwardedForTeam(match, teamId) {
+  match.stats[teamId].corners += 1;
+}
+
+export function showSetPieceArcTowardLandingSpot(match, fromX, fromY, landingX, landingY, label) {
+  match.setPieceArc = { x1: fromX, y1: fromY, x2: landingX, y2: landingY, label };
+  match.setPieceArcTimer = 2.2;
 }
 
 export function createMatch(settings) {
@@ -77,6 +86,8 @@ export function createMatch(settings) {
     teamPress: false,
     commentary: 'Welcome to the Lantern Cup — a floodlit 7-a-side night.',
     passLane: null,
+    setPieceArc: null,
+    setPieceArcTimer: 0,
     paused: false,
     lastPossessionTeam: -1,
     prevMouseLeft: false,
@@ -365,6 +376,7 @@ function setupSetpiece(match, kind, team, x, y) {
   } else {
     taker = nearestPlayerToPoint(match.players, spotX, spotY, team, true);
   }
+  if (kind === 'corner') recordCornerAwardedForTeam(match, team);
   match.setpiece = { kind, team, x: spotX, y: spotY, timer: 1.15, taker };
   match.state = 'setpiece';
   match.stateTimer = 1.15;
@@ -389,6 +401,7 @@ function executeSetpiece(match) {
       return;
     }
     if (piece.kind === 'freekick' && distanceBetween(ball.x, ball.y, attackingGoalX(match, piece.team), PITCH_CENTER_Y) < 310) {
+      showSetPieceArcTowardLandingSpot(match, ball.x, ball.y, attackingGoalX(match, piece.team), PITCH_CENTER_Y, 'FREE KICK');
       executeShoot(match, taker, attackingGoalX(match, piece.team), PITCH_CENTER_Y + match.rng.randomBetween(-30, 30), 0.72);
       match.state = 'play';
       return;
@@ -409,6 +422,7 @@ function executeSetpiece(match) {
     const targetX = goalX - match.attackDir[piece.team] * 105;
     const targetY = PITCH_CENTER_Y + match.rng.randomBetween(-46, 46);
     kickBallToward(ball, taker, targetX, targetY, 480, 250);
+    showSetPieceArcTowardLandingSpot(match, ball.x, ball.y, targetX, targetY, 'CORNER');
     ball.receiver = nearestPlayerToPoint(match.players, targetX, targetY, piece.team, true);
     ball.passFromTeam = piece.team;
     ball.passer = taker;
@@ -825,6 +839,8 @@ export function updateMatch(match, input, dt) {
   match.stepCount += 1;
   match.elapsed += dt;
   match.banner.timer = Math.max(0, match.banner.timer - dt);
+  match.setPieceArcTimer = Math.max(0, (match.setPieceArcTimer || 0) - dt);
+  if (match.setPieceArcTimer <= 0) match.setPieceArc = null;
   match.crowdExcitement = Math.max(0, match.crowdExcitement - dt * 0.16);
   match.crowdDip = Math.max(0, match.crowdDip - dt);
   stepParticles(match, dt);
